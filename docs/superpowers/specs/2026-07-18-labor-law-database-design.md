@@ -12,14 +12,16 @@
 1. 游客匿名咨询与连续追问。
 2. 结构化回答，包括结论、法律依据、维权流程、证据清单和注意事项。
 3. 关键结论级引用溯源。
-4. 法规、司法解释、政策、FAQ 和示例合同的版本化入库。
-5. 用户反馈、管理员处理、提示词版本和操作审计。
-6. 管理后台的 API、菜单和按钮级 RBAC。
+4. 法规、司法解释、政策、FAQ、示例合同和用户补充参考的版本化入库。
+5. 用户点踩补充内容经审核后形成“用户补充参考”，并可追溯到原始反馈和最终知识片段。
+6. 用户反馈、管理员处理、提示词版本和操作审计。
+7. 管理后台的 API、菜单和按钮级 RBAC。
 
 设计成功标准：
 
 - MySQL 中的业务事实可独立解释，不依赖 Elasticsearch 当前状态。
 - 历史答案在索引重建或知识文档停用后仍可展示当时的引用。
+- 用户补充内容必须标注为“用户补充参考”，不得作为法律结论的唯一依据。
 - 未脱敏问题、身份证号、手机号和 API Key 不进入普通业务日志或运行表。
 - 外部调用不持有数据库长事务，重试操作保持幂等。
 - MVP 表结构可支持 V1.1 普通用户、收藏、导出、合同审查和 FAQ 维护。
@@ -28,7 +30,7 @@
 
 ### 2.1 本期范围
 
-- 24 张 MVP 核心表。
+- 25 张 MVP 核心表。
 - MySQL 与 Elasticsearch 的数据职责分工。
 - 主外键、唯一约束、关键索引和删除语义。
 - 文档发布、问答生成、反馈处理和数据清理状态流。
@@ -51,7 +53,7 @@ MySQL 是事实库，保存：
 - 账号、角色、权限和菜单。
 - 匿名会话、脱敏消息、结构化答案、关键结论和引用快照。
 - 逻辑文档、不可变版本、入库任务和片段注册信息。
-- 反馈、处理轨迹、提示词版本、模型运行指标和审计记录。
+- 反馈、处理轨迹、反馈与知识片段的来源关联、提示词版本、模型运行指标和审计记录。
 
 ### 3.2 Elasticsearch
 
@@ -72,7 +74,7 @@ Elasticsearch 是可重建的检索副本，保存：
 | RBAC | 6 | 账号、角色、权限、菜单及多对多授权 |
 | 咨询与回答 | 6 | 分类、会话、消息、答案、关键结论和引用 |
 | 知识库 | 5 | 文件、逻辑文档、版本、入库任务和片段注册 |
-| 反馈与质量 | 2 | 回答反馈和管理员处理轨迹 |
+| 反馈与质量 | 3 | 回答反馈、管理员处理轨迹及反馈到知识片段的来源关联 |
 | AI 运行与审计 | 5 | 提示词、生成运行、操作审计和清理记录 |
 
 ## 4. 物理设计约定
@@ -220,7 +222,7 @@ Elasticsearch 是可重建的检索副本，保存：
 
 #### 5.2.6 `qa_answer_citation`
 
-字段：`id`、`claim_id`、`document_version_id`、`chunk_ref_id`、`citation_no SMALLINT UNSIGNED`、`retrieval_rank SMALLINT UNSIGNED`、`relevance_score DECIMAL(7,6) NULL`、`source_title_snapshot VARCHAR(255)`、`section_snapshot VARCHAR(255) NULL`、`article_no_snapshot VARCHAR(64) NULL`、`source_url_snapshot VARCHAR(1024) NULL`、`quote_snapshot TEXT`、`created_at`。
+字段：`id`、`claim_id`、`document_version_id`、`chunk_ref_id`、`citation_no SMALLINT UNSIGNED`、`retrieval_rank SMALLINT UNSIGNED`、`relevance_score DECIMAL(7,6) NULL`、`source_title_snapshot VARCHAR(255)`、`source_label_snapshot VARCHAR(64)`、`section_snapshot VARCHAR(255) NULL`、`article_no_snapshot VARCHAR(64) NULL`、`source_url_snapshot VARCHAR(1024) NULL`、`quote_snapshot TEXT`、`created_at`。
 
 - 唯一 `(claim_id, chunk_ref_id)`。
 - 复合外键 `(chunk_ref_id, document_version_id)` 引用 `kb_chunk_ref(id, document_version_id)`，禁止片段与文档版本错配。
@@ -239,7 +241,13 @@ Elasticsearch 是可重建的检索副本，保存：
 
 字段：`id`、唯一 `public_id CHAR(26)`、`title VARCHAR(255)`、`document_type VARCHAR(32)`、`issuing_authority VARCHAR(255) NULL`、`canonical_source_url VARCHAR(1024) NULL`、`jurisdiction_code VARCHAR(32)`、`scope_text VARCHAR(500) NULL`、`authority_level SMALLINT UNSIGNED`、`current_version_id NULL`、`status VARCHAR(16)`、`created_by`、`lock_version`、创建与更新时间。
 
-文档类型：`LAW`、`JUDICIAL_INTERPRETATION`、`POLICY`、`FAQ`、`SAMPLE_CONTRACT`。
+文档类型：`LAW`、`JUDICIAL_INTERPRETATION`、`POLICY`、`FAQ`、`SAMPLE_CONTRACT`、`USER_CONTRIBUTION`。
+
+`USER_CONTRIBUTION` 的固定展示标签为“用户补充参考”，并遵循以下规则：
+
+- 只有审核通过且已建立反馈来源关联的版本可以发布。
+- 检索排序低于法律法规、司法解释和官方政策，不得作为法律结论的唯一依据。
+- 管理员应将反馈内容脱敏、核实和编辑后形成版本正文，不直接把用户原话作为权威材料发布。
 
 `current_version_id` 与本表 `id` 组成复合外键，引用 `kb_document_version(id, document_id)`，保证当前版本属于当前文档。该循环外键在两张表创建后通过迁移追加。
 
@@ -279,11 +287,13 @@ Elasticsearch 是可重建的检索副本，保存：
 
 #### 5.4.1 `qa_feedback`
 
-字段：`id`、`answer_id`、`session_id`、`submitted_by_account_id NULL`、`rating SMALLINT`、`issue_type VARCHAR(32) NULL`、`comment_redacted VARCHAR(1000) NULL`、`status VARCHAR(16)`、`assigned_to NULL`、`resolved_at NULL`、`lock_version`、创建与更新时间。
+字段：`id`、`answer_id NULL`、`session_id NULL`、`submitted_by_account_id NULL`、`rating SMALLINT`、`issue_type VARCHAR(32) NULL`、`comment_redacted VARCHAR(1000) NULL`、`status VARCHAR(16)`、`knowledge_disposition VARCHAR(16)`、`retention_hold BOOLEAN`、`promoted_at NULL`、`assigned_to NULL`、`resolved_at NULL`、`lock_version`、创建与更新时间。
 
 - `rating` 取 1 或 -1。
 - 问题类型：`INACCURATE`、`CITATION`、`UNCLEAR`、`SAFETY`、`OTHER`。
 - 状态：`OPEN`、`IN_PROGRESS`、`RESOLVED`、`IGNORED`。
+- 入库处置：`NONE`、`PROPOSED`、`APPROVED`、`PUBLISHED`、`REJECTED`。
+- `retention_hold` 只在内容已发布为用户补充参考时设为 true；会话到期后清除账号、会话和答案关联，但保留脱敏反馈及来源链。
 - 唯一 `(answer_id, session_id)`，重复评价使用 UPSERT 更新当前反馈。
 - 索引 `(status, created_at)` 和 `assigned_to`。
 
@@ -291,7 +301,17 @@ Elasticsearch 是可重建的检索副本，保存：
 
 字段：`id`、`feedback_id`、`operator_id`、`action_type VARCHAR(32)`、`from_status VARCHAR(16) NULL`、`to_status VARCHAR(16) NULL`、`action_note VARCHAR(1000) NULL`、`document_version_id NULL`、`prompt_version_id NULL`、`created_at`。
 
-处理记录只追加，不修改。动作类型：`COMMENT`、`STATUS_CHANGE`、`KB_FIX`、`PROMPT_FIX`。
+处理记录只追加，不修改。动作类型：`COMMENT`、`STATUS_CHANGE`、`KB_FIX`、`PROMPT_FIX`、`KNOWLEDGE_APPROVED`、`KNOWLEDGE_PUBLISHED`。
+
+#### 5.4.3 `qa_feedback_knowledge_link`
+
+反馈与最终知识片段的多对多来源表。字段：`id`、`feedback_id`、`feedback_action_id`、`document_version_id`、`chunk_ref_id`、`created_by`、`created_at`。
+
+- 唯一 `(feedback_id, chunk_ref_id)`，防止同一反馈重复关联同一片段。
+- 复合外键 `(chunk_ref_id, document_version_id)` 引用 `kb_chunk_ref(id, document_version_id)`，保证片段属于记录的文档版本。
+- `feedback_action_id` 必须指向 `KNOWLEDGE_PUBLISHED` 动作，表明该关联经过审核和发布。
+- 索引 `(chunk_ref_id, feedback_id)` 和 `(document_version_id, feedback_id)`，用于统计用户补充片段的检索命中与反馈来源。
+- 仅在入库任务成功并生成最终 chunk_ref 后创建；发布前由 `qa_feedback_action.document_version_id` 追踪候选版本。
 
 ### 5.5 AI 运行与审计域
 
@@ -339,7 +359,7 @@ Elasticsearch 是可重建的检索副本，保存：
 
 | 类别 | 字段 |
 |---|---|
-| 标识与过滤 | chunk_key、document_id、document_version_id、document_type、validity_status、review_status、jurisdiction_code、authority_level |
+| 标识与过滤 | chunk_key、document_id、document_version_id、document_type、source_label、validity_status、review_status、jurisdiction_code、authority_level |
 | 来源定位 | title、section_path、article_no、paragraph_no、source_url、published_date、effective_date |
 | 检索字段 | content、content_vector、content_sha256、indexed_at |
 
@@ -347,6 +367,8 @@ Elasticsearch 是可重建的检索副本，保存：
 
 - `chunk_key` 和 `es_document_id` 由版本与片段位置确定，重跑入库任务覆盖相同文档。
 - 新检索只允许当前文档版本、审批通过、当前有效且片段状态为 ACTIVE 的数据。
+- `USER_CONTRIBUTION` 的 `source_label` 固定为“用户补充参考”，检索排序低于官方来源。
+- 生成器不得用用户补充参考单独支撑 `LEGAL_BASIS` 或确定性法律结论；引用渲染必须展示来源标签。
 - Elasticsearch 索引名称不写死在业务代码中，由配置与入库任务记录。
 
 ## 7. 核心业务流与事务边界
@@ -369,7 +391,16 @@ Elasticsearch 是可重建的检索副本，保存：
 4. 短事务登记 `kb_chunk_ref` 并完成任务。
 5. 独立发布事务校验审批、效力和索引状态后切换 `current_version_id`。
 
-### 7.3 文档发布规则
+### 7.3 用户反馈补充入库
+
+1. 用户点踩并提交脱敏后的补充看法，反馈状态进入 `PROPOSED`。
+2. 管理员审核、核实和编辑内容；不通过时标记 `REJECTED`。
+3. 通过时创建 `USER_CONTRIBUTION` 类型的文档版本，并追加 `KNOWLEDGE_APPROVED` 动作。
+4. 使用统一入库流水线生成片段；成功后创建 `qa_feedback_knowledge_link`，将原反馈关联到最终片段。
+5. 发布事务验证来源关联完整，将反馈标记为 `PUBLISHED`、设置 `retention_hold = true`，并追加 `KNOWLEDGE_PUBLISHED` 动作。
+6. 回答命中该片段时展示“用户补充参考”，且不得将其作为确定性法律结论的唯一依据。
+
+### 7.4 文档发布规则
 
 只有满足以下全部条件的版本可以成为当前版本：
 
@@ -384,10 +415,10 @@ Elasticsearch 是可重建的检索副本，保存：
 
 ### 8.1 匿名咨询清理
 
-匿名咨询默认保留 30 天。清理服务按以下顺序分批物理删除：
+匿名咨询默认保留 30 天。清理前先处理 `retention_hold = true` 的反馈：将其 `answer_id`、`session_id`、`submitted_by_account_id` 置空，保留脱敏反馈、审核动作和知识来源关联。其余数据按以下顺序分批物理删除：
 
-1. `qa_feedback_action`
-2. `qa_feedback`
+1. 未设置保留标记的 `qa_feedback_action`
+2. 未设置保留标记的 `qa_feedback`
 3. `qa_answer_citation`
 4. `qa_answer_claim`
 5. `qa_answer`
@@ -399,6 +430,7 @@ Elasticsearch 是可重建的检索副本，保存：
 ### 8.2 保留数据
 
 - `ai_generation_run` 的会话、消息和答案外键置空后保留性能指标。
+- 已发布为用户补充参考的脱敏反馈、处理动作和 `qa_feedback_knowledge_link` 作为知识来源记录保留；所有用户身份和会话关联必须清除。
 - RBAC 主数据使用 RESTRICT 和状态停用。
 - 被引用或曾发布的知识版本、提示词版本不物理删除。
 - 文件对象只有在没有文档版本引用时才可删除。
@@ -451,6 +483,10 @@ Elasticsearch 是可重建的检索副本，保存：
 - 每条关键结论至少一条引用，或明确标记依据不足。
 - 历史答案在 Elasticsearch 重建后仍可展示引用快照。
 - 停用或过期版本不参与新检索。
+- 用户补充参考在检索、回答引用和来源展开中均显示固定标签，不与法律法规混同。
+- 每个已发布的用户补充片段可通过 `qa_feedback_knowledge_link` 追溯到脱敏原始反馈和审核动作。
+- 用户补充参考不能单独支撑确定性法律结论。
+- 30 天清理后，已发布反馈仍可追溯，但不再保留用户账号、会话或答案关联。
 - 重复请求、重复反馈、重复入库和并发发布保持幂等。
 
 ## 11. V1.1 延后创建的表
@@ -474,7 +510,7 @@ Elasticsearch 是可重建的检索副本，保存：
 3. 入库任务和片段注册表。
 4. 问题分类、会话、消息、答案、结论和引用表。
 5. 提示词、提示词版本和生成运行表。
-6. 反馈、处理轨迹、审计和清理表。
+6. 反馈、处理轨迹、反馈知识来源关联、审计和清理表。
 7. 追加文档与提示词的复合当前版本外键。
 8. 创建 Elasticsearch 索引模板和别名。
 
