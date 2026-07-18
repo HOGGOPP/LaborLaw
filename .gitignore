@@ -1,0 +1,24 @@
+# Backend output
+backend/target/
+
+# Frontend dependencies and output
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+
+# Local environment files
+.env
+.env.local
+frontend/.env
+frontend/.env.local
+
+# IDE and operating system files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*

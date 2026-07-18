@@ -1,0 +1,9 @@
+spring:
+  application:
+    name: legal-contract-assistant
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:bootstrap-placeholder}
+
+server:
+  port: 8080
