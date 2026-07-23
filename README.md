@@ -22,6 +22,7 @@ proj1/
 - Validation
 - MyBatis-Plus
 - MySQL Driver
+- Flyway
 - Spring AI OpenAI Starter
 - Elasticsearch Java Client
 - Lombok
@@ -53,30 +54,24 @@ java -version
 mvn -version
 ```
 
-### 2. 初始化数据库（首次运行需要）
+### 2. 准备空数据库（首次运行需要）
 
-如果本机 MySQL 已启动，并且 root 用户可登录，可以执行：
+先在 MySQL 8 中创建空数据库：
 
-```powershell
-cd G:\LaborLawAI
-mysql -u root -p < backend/db/init.sql
+```sql
+CREATE DATABASE legal_contract_assistant
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
 ```
 
-如果只想使用轻量旧版初始化脚本，也可以执行：
-
-```powershell
-cd G:\LaborLawAI
-mysql -u root -p < backend/src/main/resources/db/init.sql
-```
-
-注意：`backend/db/init.sql` 是完整表结构脚本，包含 `DROP TABLE`，不要直接用于已有生产数据环境。
+后端启动时，Flyway 会按顺序自动执行 `backend/src/main/resources/db/migration` 下的 V1、V2、V3 迁移。`backend/db/init.sql` 仅保留为完整设计参考，其中含有 `DROP TABLE`，不能作为应用运行期初始化脚本，也不要用于已有数据的环境。
 
 ### 3. 配置后端环境变量
 
-开发环境可以先使用默认值启动。若需要连接自己的 MySQL、模型服务或管理员接口，请在启动前设置：
+数据库密码、模型密钥和管理员令牌没有可用的内置默认值。连接相应服务前请显式设置：
 
 ```powershell
-$env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+$env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_USERNAME="root"
 $env:DB_PASSWORD="your_password"
 $env:OPENAI_API_KEY="your_api_key"
@@ -85,8 +80,8 @@ $env:OPENAI_EMBEDDING_MODEL="Qwen/Qwen3-Embedding-4B"
 # 旧版/本地直连 ES 才需要这一项。9200 只是 Elasticsearch 默认 HTTP 端口，不是本项目的 RAG 访问地址。
 # 如果你没有单独启动本地 ES，这一项可以不配。
 # $env:ELASTICSEARCH_URIS="http://localhost:9200"
-$env:RAG_AI_ELASTICSEARCH_URL="http://server1.shanci.tech:60080/es/"
-$env:RAG_AI_ELASTICSEARCH_USERNAME="elastic"
+$env:RAG_AI_ELASTICSEARCH_URL="http://localhost:9200"
+$env:RAG_AI_ELASTICSEARCH_USERNAME=""
 $env:RAG_AI_ELASTICSEARCH_PASSWORD="your_es_password"
 $env:ADMIN_ACCOUNTS="editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE;reader|replace-with-reader-token|KNOWLEDGE_READ"
 ```
@@ -287,10 +282,10 @@ registry.addMapping("/api/**")
 
 ## 环境变量
 
-后端默认可以在无真实外部服务的情况下启动健康检查。后续接入真实 RAG 能力时，建议配置：
+后端不内置真实凭据。接入数据库或 RAG 能力时，请按需显式配置：
 
 ```powershell
-$env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+$env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_USERNAME="root"
 $env:DB_PASSWORD="your_password"
 $env:OPENAI_API_KEY="your_api_key"
@@ -299,8 +294,8 @@ $env:OPENAI_EMBEDDING_MODEL="Qwen/Qwen3-Embedding-4B"
 # 旧版/本地直连 ES 才需要这一项。9200 只是 Elasticsearch 默认 HTTP 端口，不是本项目的 RAG 访问地址。
 # 如果你没有单独启动本地 ES，这一项可以不配。
 # $env:ELASTICSEARCH_URIS="http://localhost:9200"
-$env:RAG_AI_ELASTICSEARCH_URL="http://server1.shanci.tech:60080/es/"
-$env:RAG_AI_ELASTICSEARCH_USERNAME="elastic"
+$env:RAG_AI_ELASTICSEARCH_URL="http://localhost:9200"
+$env:RAG_AI_ELASTICSEARCH_USERNAME=""
 $env:RAG_AI_ELASTICSEARCH_PASSWORD="your_es_password"
 ```
 
@@ -311,7 +306,7 @@ $env:RAG_AI_ELASTICSEARCH_PASSWORD="your_es_password"
 $env:ADMIN_ACCOUNTS="editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE;reader|replace-with-reader-token|KNOWLEDGE_READ"
 ```
 
-前端可以复制 `frontend/.env.example` 为本地环境文件，并填写 `editor` 或其他具有所需角色的账户 token。后端本地默认提供 `editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE`；令牌缺失或不匹配时返回 `401`。
+前端可以复制 `frontend/.env.example` 为本地环境文件，并填写 `editor` 或其他具有所需角色的账户 token。后端不提供默认管理员账户；令牌缺失或不匹配时返回 `401`。
 
 ## MySQL 初始化
 
@@ -321,17 +316,20 @@ $env:ADMIN_ACCOUNTS="editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE
 jdbc:mysql://localhost:3306/legal_contract_assistant
 ```
 
-数据库初始化脚本：
+运行期迁移目录：
 
 ```text
-backend/src/main/resources/db/init.sql
+backend/src/main/resources/db/migration
 ```
 
-MySQL 安装并启动后执行：
+创建空数据库、配置连接信息后启动后端：
 
 ```powershell
-mysql -u root -p < backend/src/main/resources/db/init.sql
+cd backend
+mvn spring-boot:run
 ```
+
+Flyway 会自动创建 `flyway_schema_history` 并执行 V1–V3。已有非空数据库不会自动建立基线；请先备份并逐项比对现有结构，确认后再制定专用迁移方案，不要直接设置 `FLYWAY_BASELINE_ON_MIGRATE=true`。
 
 更多说明见：
 
@@ -416,12 +414,12 @@ npm.cmd --version
 
 ### 未配置 OpenAI API Key
 
-当前骨架默认使用 `demo-key` 占位，方便健康检查和基础启动。真正调用大模型或 Embedding 接口时，必须通过环境变量配置真实 `OPENAI_API_KEY`。
+当前配置不再提供占位 API Key。调用大模型或 Embedding 接口前，必须通过环境变量配置真实 `OPENAI_API_KEY`。
 
 ### 未配置 MySQL 或 Elasticsearch
 
 当前项目已经接入了 MySQL 和 Elasticsearch 相关能力，但运行哪些接口取决于你是否把环境变量和数据库初始化好：
 
-- 未配置 MySQL：文档查询、索引生成等涉及数据库读写的接口会失败。
+- 未配置 MySQL：Flyway 启动迁移以及涉及数据库读写的接口会失败。
 - 未配置 Elasticsearch：`/api/es/init-index`、`/api/legal-documents/{id}/index` 和 `/api/ai/ping` 的 ES 检查会失败。
 - 只启动本地开发页面时，`http://localhost:8080/api/health` 仍可用于确认后端是否起来。
