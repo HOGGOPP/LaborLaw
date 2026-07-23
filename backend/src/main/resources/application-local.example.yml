@@ -6,9 +6,9 @@ spring:
     password: ${DB_PASSWORD:}
   ai:
     openai:
-      api-key: ${OPENAI_API_KEY:demo-key}
+      api-key: ${OPENAI_API_KEY:}
 
 app:
   admin:
-    accounts: ${ADMIN_ACCOUNTS:editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE}
+    accounts: ${ADMIN_ACCOUNTS:}
     token: ${ADMIN_API_TOKEN:}

@@ -5,13 +5,16 @@ spring:
   application:
     name: legal-contract-assistant
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${DB_USERNAME:root}
-    password: ${DB_PASSWORD:12181168}
+    password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: never
   ai:
     openai:
-      api-key: ${OPENAI_API_KEY:demo-key}
+      api-key: ${OPENAI_API_KEY:}
       base-url: ${OPENAI_BASE_URL:https://api.openai.com}
       embedding:
         options:
@@ -22,15 +25,12 @@ mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
 
-elasticsearch:
-  uris: ${ELASTICSEARCH_URIS:http://localhost:9200}
-
 
 rag:
   ai:
     elasticsearch:
-      url: ${RAG_AI_ELASTICSEARCH_URL:http://server1.shanci.tech:60080/es/}
-      username: ${RAG_AI_ELASTICSEARCH_USERNAME:elastic}
+      url: ${RAG_AI_ELASTICSEARCH_URL:http://localhost:9200}
+      username: ${RAG_AI_ELASTICSEARCH_USERNAME:}
       password: ${RAG_AI_ELASTICSEARCH_PASSWORD:}
     embedding:
       base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://localhost:11434/v1}
@@ -44,5 +44,5 @@ rag:
 
 app:
   admin:
-    accounts: ${ADMIN_ACCOUNTS:editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE}
+    accounts: ${ADMIN_ACCOUNTS:}
     token: ${ADMIN_API_TOKEN:}
