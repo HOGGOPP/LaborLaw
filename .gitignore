@@ -1,16 +1,28 @@
-# Backend output
+# Backend output and local configuration
 backend/target/
+backend/.mvn/
+backend/src/main/resources/application-local.yml
+**/application-local.yml
 
 # Frontend dependencies and output
 frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo
 
-# Local environment files
+# Local environment files; keep sanitized examples
 .env
+.env.*
+!.env.example
 .env.local
 frontend/.env
+frontend/.env.*
+!frontend/.env.example
 frontend/.env.local
+
+# Tool caches, local authentication, and installed CLIs
+.npm-cache/
+.npm-global/
+.lark-auth/
 
 # IDE and operating system files
 .idea/
@@ -19,6 +31,11 @@ frontend/.env.local
 .DS_Store
 Thumbs.db
 
-# Logs
+# Logs and process state
 *.log
 npm-debug.log*
+*.pid
+
+# Local Git worktrees
+.worktrees/
+worktrees/
