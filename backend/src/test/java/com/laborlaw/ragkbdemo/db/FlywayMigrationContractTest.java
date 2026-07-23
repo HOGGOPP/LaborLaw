@@ -1,0 +1,85 @@
+package com.laborlaw.ragkbdemo.db;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class FlywayMigrationContractTest {
+
+    private static final Path MIGRATIONS =
+            Path.of("src/main/resources/db/migration");
+    private static final Pattern DESTRUCTIVE_SQL = Pattern.compile(
+            "(?im)^\\s*(DROP\\s+(DATABASE|TABLE)|TRUNCATE\\s+TABLE|DELETE\\s+FROM)\\b"
+    );
+
+    @Test
+    void migrationFilesHaveExpectedOrder() throws IOException {
+        List<String> names;
+        assertThat(MIGRATIONS).exists().isDirectory();
+        try (var paths = Files.list(MIGRATIONS)) {
+            names = paths.filter(Files::isRegularFile)
+                    .map(path -> path.getFileName().toString())
+                    .sorted()
+                    .toList();
+        }
+
+        assertThat(names).containsExactly(
+                "V1__knowledge_and_legacy_index_schema.sql",
+                "V2__qa_and_ai_schema.sql",
+                "V3__cross_domain_constraints_and_seed.sql"
+        );
+    }
+
+    @Test
+    void runtimeMigrationsContainNoDestructiveStatements() throws IOException {
+        assertThat(MIGRATIONS).exists().isDirectory();
+        try (var paths = Files.list(MIGRATIONS)) {
+            for (Path path : paths.filter(Files::isRegularFile).toList()) {
+                String sql = Files.readString(path, StandardCharsets.UTF_8);
+                assertThat(DESTRUCTIVE_SQL.matcher(sql).find())
+                        .as(path.getFileName().toString())
+                        .isFalse();
+            }
+        }
+    }
+
+    @Test
+    void migrationsCoverMinimumRuntimeTables() throws IOException {
+        String allSql;
+        assertThat(MIGRATIONS).exists().isDirectory();
+        try (var paths = Files.list(MIGRATIONS)) {
+            allSql = paths.filter(Files::isRegularFile)
+                    .sorted()
+                    .map(path -> {
+                        try {
+                            return Files.readString(path, StandardCharsets.UTF_8);
+                        } catch (IOException exception) {
+                            throw new IllegalStateException(exception);
+                        }
+                    })
+                    .reduce("", (left, right) -> left + "\n" + right);
+        }
+
+        assertThat(allSql).contains(
+                "CREATE TABLE `kb_document`",
+                "CREATE TABLE `kb_document_version`",
+                "CREATE TABLE `kb_ingestion_job`",
+                "CREATE TABLE `kb_chunk_ref`",
+                "CREATE TABLE `legal_document`",
+                "CREATE TABLE `legal_chunk`",
+                "CREATE TABLE `qa_session`",
+                "CREATE TABLE `qa_message`",
+                "CREATE TABLE `qa_answer`",
+                "CREATE TABLE `qa_answer_claim`",
+                "CREATE TABLE `qa_answer_citation`",
+                "CREATE TABLE `ai_generation_run`"
+        );
+    }
+}
