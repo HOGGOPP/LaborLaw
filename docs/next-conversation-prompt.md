@@ -74,6 +74,9 @@ git log -5 --oneline --decorate
 - Elasticsearch 索引初始化。
 - 法律文档切块和单文档索引生成流程。
 - 配置型管理员 Token 和权限检查。
+- Lesson 2 的 QA 持久化映射：`qa_session`、`qa_answer_claim`、`ai_generation_run` 实体、Mapper 和持久化状态枚举均已有契约测试保护。
+- Lesson 2 的检索领域契约：不可变请求/结果/命中模型、Embedding 与候选检索网关边界、法律检索过滤、去重、排序、截断策略，以及 Elasticsearch `_search` 适配器。
+- Lesson 2 的生成领域契约：提供方中立的聊天请求、响应和网关边界，以及 OpenAI 兼容聊天 HTTP 适配器和安全诊断码。
 
 前端已经具备：
 
@@ -92,19 +95,17 @@ git log -5 --oneline --decorate
 
 ## 五、最近一次验证结果
 
-2026-07-23 的最新检查结果：
+2026-07-24（Lesson 2 RAG retrieval foundation）的新鲜验证结果：
 
-- 前端测试：22 个测试全部通过。
-- 后端测试：56 个测试全部通过。
-- 合计：78 个测试，0 失败。
-- `mvn package -DskipTests` 成功。
-- `npm run build` 成功，转换 1,652 个模块。
-- Flyway 静态契约测试通过：V1–V3 文件、最低表集合和禁止破坏性 SQL 均满足。
-- 本机没有项目便携 MySQL，Docker daemon 也未运行，因此尚未在一次性 MySQL 8 数据库中实际执行 V1–V3。
-- 本轮保留了接手前已有的数据库设计文档工作区状态；不要擅自清理。
+- 聚焦后端测试：`QaPersistenceMappingContractTest`、`RagRetrievalDomainTest`、`LegalRetrievalServiceTest`、`ElasticsearchRetrievalCandidateGatewayTest`、`ChatGenerationGatewayTest` 共 43 项通过，0 失败、0 错误、0 跳过。
+- 完整后端测试：103 项通过，0 失败、0 错误、0 跳过。
+- 后端 `mvn package -DskipTests` 成功。
+- 固定基线前端差异检查 `git diff --name-only 706ca62..HEAD -- frontend` 无输出；本轮未改变前端。
+- 前端 Vitest：2 个测试文件、6 项测试通过，0 失败；这是本地新鲜实际计数。
+- 前端 `npm.cmd run build` 成功（Vite 转换 1,644 个模块）；构建仍提示第三方 `@vueuse/core` PURE 注释和单个压缩后 chunk 大于 500 kB，未阻断构建。
+- `git diff --check` 未报告空白错误（仅提示预先存在的数据库设计文档 LF/CRLF 工作区警告）。
 
-不要把上述历史结果当作未来修改后的证明。每次声称功能完成前，都必须重新运行与改动范围匹配的测试和构建。
-
+这些测试覆盖本地实现边界、Mock 和本地 HTTP server 场景；并不证明真实 MySQL、Elasticsearch、Embedding 或 Chat 服务连通性。现有 legacy Elasticsearch 文档尚不含可信的 `chunk_ref_id` 和 `document_version_id`，因此检索适配器会拒绝这类无法建立可靠引用链的旧文档。
 ## 六、当前真实完成度
 
 - 第一阶段工程骨架：约 95%，基本完成。
@@ -127,13 +128,14 @@ git log -5 --oneline --decorate
 9. CORS 配置较宽松，上线前需要收紧。
 10. 测试以 Mock 为主，缺少 MySQL、Elasticsearch 和模型服务的端到端集成测试。
 11. 尚无 GitHub Actions、Dockerfile、Docker Compose、自动部署和安全扫描。
+12. 现有 legacy Elasticsearch 文档没有可信的 `chunk_ref_id` 和 `document_version_id`；在摄取链路发出新的检索文档契约或提供兼容索引 fixture 前，不能将其用于可引用的 RAG 回答。
 
 ## 八、建议的后续开发顺序
 
 建议先处理以下主线，不要同时铺开大量占位模块：
 
-1. 基于现有 Flyway 最小基线补齐实体、Mapper 和事务，实现真实 `/api/qa/ask`。
-2. 实现真实的 `/api/qa/ask`：问题入库、检索、引用筛选、模型生成、结构化回答和历史保存。
+1. Lesson 3：仅在摄取链路能够发出检索文档契约（包含可信 `chunk_ref_id` 和 `document_version_id`），或已有兼容索引 fixture 后，实现 `/api/qa/ask` 的最小后端闭环。
+2. 在上述前提具备后，实现真实的 `/api/qa/ask`：问题入库、检索、引用筛选、模型生成、结构化回答和历史保存。
 3. 把前端智能咨询页面接入真实接口，展示回答状态、法律依据和错误状态。
 4. 完成知识文档上传、解析、切块、向量化、索引和任务状态闭环。
 5. 增加身份认证、QA 数据隔离、管理员 RBAC、隐私和保留策略。
@@ -152,6 +154,6 @@ git log -5 --oneline --decorate
 
 ## 十、接手后的第一项任务
 
-先检查 V1–V3 与现有实体、Mapper 的映射差异。若用户没有另行指定，推荐下一项实现真实 `/api/qa/ask` 的最小后端闭环，并先补 MySQL Testcontainers 迁移执行测试，消除当前最重要的数据库验证缺口。
+先确认摄取链路能否发出包含可信 `chunk_ref_id` 和 `document_version_id` 的检索文档契约；若不能，先提供兼容索引 fixture。仅在此前提具备后，推荐下一项为 Lesson 3 的真实 `/api/qa/ask` 最小后端闭环，并先补 MySQL Testcontainers 迁移执行测试，消除当前最重要的数据库验证缺口。
 
 在开始编码前，给出范围明确的实现方案；完成后重新运行后端测试、前端测试和生产构建，并更新本交接文档中的完成度与最新验证结果。
