@@ -39,6 +39,7 @@ public class RagAiProperties {
         private String url;
         private String username;
         private String password;
+        private String knowledgeIndex = "legal_knowledge_index_v1";
 
         public String getUrl() {
             return url;
@@ -62,6 +63,14 @@ public class RagAiProperties {
 
         public void setPassword(String password) {
             this.password = password;
+        }
+
+        public String getKnowledgeIndex() {
+            return knowledgeIndex;
+        }
+
+        public void setKnowledgeIndex(String knowledgeIndex) {
+            this.knowledgeIndex = knowledgeIndex;
         }
     }
 

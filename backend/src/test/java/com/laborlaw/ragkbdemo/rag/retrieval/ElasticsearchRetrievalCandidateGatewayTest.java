@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -70,7 +71,7 @@ class ElasticsearchRetrievalCandidateGatewayTest {
             assertThat(candidate.score()).isEqualTo(0.91);
             assertThat(candidate.quote()).isEqualTo("引用正文");
         });
-        assertThat(capturedPath.get()).isEqualTo("/es/legal_chunk_index_g5/_search");
+        assertThat(capturedPath.get()).isEqualTo("/es/formal-law-v1/_search");
         assertThat(capturedBody.get()).contains("\"knn\"");
         assertThat(capturedBody.get()).contains("\"content_vector\"");
         assertThat(capturedBody.get()).contains("\"k\":8");
@@ -140,7 +141,10 @@ class ElasticsearchRetrievalCandidateGatewayTest {
     @ValueSource(strings = {
             "ftp://example.test/es",
             "localhost:9200",
-            "http:///es"
+            "http:///es",
+            "http://localhost:0",
+            "http://localhost:65536",
+            "http://localhost:99999"
     })
     void rejectsInvalidSearchBaseUrisAsConfigurationErrors(String url) {
         RagAiProperties properties = new RagAiProperties();
@@ -150,6 +154,19 @@ class ElasticsearchRetrievalCandidateGatewayTest {
                         properties, new ObjectMapper());
 
         assertDiagnosticCode(gateway, "SEARCH_CONFIGURATION_ERROR");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "_hidden", "UPPERCASE", "formal/law",
+            "formal law"})
+    void rejectsBlankOrUnsafeFormalIndexNames(String indexName) {
+        assertUnsafeIndexName(indexName);
+    }
+
+    @Test
+    void rejectsFormalIndexNamesLongerThan128Characters() {
+        assertUnsafeIndexName("a".repeat(129));
     }
 
     @ParameterizedTest
@@ -178,6 +195,17 @@ class ElasticsearchRetrievalCandidateGatewayTest {
         assertDiagnosticCode(gateway, "SEARCH_PROTOCOL_ERROR");
     }
 
+    private void assertUnsafeIndexName(String indexName) {
+        RagAiProperties properties = new RagAiProperties();
+        properties.getElasticsearch().setUrl("http://example.test");
+        properties.getElasticsearch().setKnowledgeIndex(indexName);
+        ElasticsearchRetrievalCandidateGateway gateway =
+                new ElasticsearchRetrievalCandidateGateway(
+                        properties, new ObjectMapper());
+
+        assertDiagnosticCode(gateway, "SEARCH_CONFIGURATION_ERROR");
+    }
+
     private ElasticsearchRetrievalCandidateGateway gateway(
             int status,
             String responseBody,
@@ -192,6 +220,7 @@ class ElasticsearchRetrievalCandidateGatewayTest {
         RagAiProperties properties = new RagAiProperties();
         properties.getElasticsearch().setUrl(
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/es/");
+        properties.getElasticsearch().setKnowledgeIndex("formal-law-v1");
         return new ElasticsearchRetrievalCandidateGateway(
                 properties, new ObjectMapper());
     }

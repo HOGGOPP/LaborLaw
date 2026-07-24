@@ -3,7 +3,6 @@ package com.laborlaw.ragkbdemo.rag.retrieval;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
-import com.laborlaw.ragkbdemo.service.EsIndexService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -20,11 +19,14 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @Component
 public class ElasticsearchRetrievalCandidateGateway
         implements RetrievalCandidateGateway {
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
+    private static final Pattern INDEX_NAME_PATTERN =
+            Pattern.compile("^[a-z0-9][a-z0-9._-]{0,127}$");
     private static final List<String> REQUIRED_TEXT_FIELDS = List.of(
             "document_status",
             "jurisdiction_code",
@@ -174,31 +176,40 @@ public class ElasticsearchRetrievalCandidateGateway
     private URI searchUri() {
         RagAiProperties.Elasticsearch es = properties.getElasticsearch();
         if (es == null || !StringUtils.hasText(es.getUrl())) {
-            throw new RagRetrievalException(
-                    "SEARCH_CONFIGURATION_ERROR",
-                    "search endpoint is not configured");
+            throw configurationError("search endpoint is not configured");
         }
-        String base = es.getUrl().trim().replaceAll("/+$", "");
+        if (!StringUtils.hasText(es.getKnowledgeIndex())
+                || !INDEX_NAME_PATTERN.matcher(es.getKnowledgeIndex()).matches()) {
+            throw configurationError("search index is not configured correctly");
+        }
         try {
-            URI uri = URI.create(
-                    base + "/" + EsIndexService.DEFAULT_INDEX_NAME + "/_search");
-            String scheme = uri.getScheme();
-            if (!uri.isAbsolute()
+            URI baseUri = URI.create(es.getUrl().trim());
+            String scheme = baseUri.getScheme();
+            if (!baseUri.isAbsolute()
                     || !("http".equalsIgnoreCase(scheme)
                     || "https".equalsIgnoreCase(scheme))
-                    || !StringUtils.hasText(uri.getHost())) {
-                throw new RagRetrievalException(
-                        "SEARCH_CONFIGURATION_ERROR",
+                    || !StringUtils.hasText(baseUri.getHost())
+                    || baseUri.getPort() == 0
+                    || baseUri.getPort() > 65535
+                    || baseUri.getUserInfo() != null
+                    || baseUri.getQuery() != null
+                    || baseUri.getFragment() != null) {
+                throw configurationError(
                         "search endpoint is not configured correctly");
             }
-            return uri;
+            String base = baseUri.toString().replaceAll("/+$", "");
+            return URI.create(base + "/" + es.getKnowledgeIndex() + "/_search");
         } catch (RagRetrievalException ex) {
             throw ex;
         } catch (IllegalArgumentException ex) {
-            throw new RagRetrievalException(
-                    "SEARCH_CONFIGURATION_ERROR",
+            throw configurationError(
                     "search endpoint is not configured correctly");
         }
+    }
+
+    private RagRetrievalException configurationError(String message) {
+        return new RagRetrievalException(
+                "SEARCH_CONFIGURATION_ERROR", message);
     }
 
     private void addBasicAuth(HttpRequest.Builder builder) {

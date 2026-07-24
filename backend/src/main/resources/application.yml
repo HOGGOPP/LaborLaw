@@ -39,6 +39,7 @@ rag:
       url: ${RAG_AI_ELASTICSEARCH_URL:http://localhost:9200}
       username: ${RAG_AI_ELASTICSEARCH_USERNAME:}
       password: ${RAG_AI_ELASTICSEARCH_PASSWORD:}
+      knowledge-index: ${RAG_AI_KNOWLEDGE_INDEX:legal_knowledge_index_v1}
     embedding:
       base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://localhost:11434/v1}
       api-key: ${RAG_AI_EMBEDDING_API_KEY:}
