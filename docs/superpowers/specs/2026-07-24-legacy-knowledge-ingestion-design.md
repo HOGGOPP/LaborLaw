@@ -409,4 +409,3 @@ The milestone is accepted when local tests prove that:
 6. No new QA endpoint or frontend feature is added.
 7. Tests, packaging, and builds pass with exact results recorded in the
    handoff.
-
