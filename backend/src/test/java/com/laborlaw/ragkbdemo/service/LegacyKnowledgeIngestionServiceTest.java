@@ -1,5 +1,10 @@
 package com.laborlaw.ragkbdemo.service;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
+import ch.qos.logback.core.read.ListAppender;
+import com.laborlaw.ragkbdemo.controller.GlobalExceptionHandler;
 import com.laborlaw.ragkbdemo.entity.KbDocumentVersion;
 import com.laborlaw.ragkbdemo.entity.KbIngestionJob;
 import com.laborlaw.ragkbdemo.entity.KnowledgeDocument;
@@ -17,6 +22,7 @@ import com.laborlaw.ragkbdemo.ingestion.index.KnowledgeIndexGateway;
 import com.laborlaw.ragkbdemo.mapper.LegalDocumentMapper;
 import com.laborlaw.ragkbdemo.rag.retrieval.EmbeddingGateway;
 import com.laborlaw.ragkbdemo.rag.retrieval.RagRetrievalException;
+import com.laborlaw.ragkbdemo.vo.ApiResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,8 +31,11 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.ResponseEntity;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -37,10 +46,12 @@ import java.util.HexFormat;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -198,6 +209,7 @@ class LegacyKnowledgeIngestionServiceTest {
         assertThat(service.importLegacy(7L).status()).isEqualTo("RUNNING");
         verifyNoInteractions(embeddingGateway, knowledgeIndexGateway);
     }
+
     @Test
     void embedsStagesActivatesSupersedesThenFinalizes() {
         stubExecutable();
@@ -428,21 +440,32 @@ class LegacyKnowledgeIngestionServiceTest {
     }
 
     @Test
-    void failureRecordingFailureEscapesToSafeGlobalHandler() {
+    void failureRecordingFailureIsSanitizedBeforeGlobalAdvice() {
         stubExecutable();
         doThrow(new KnowledgeIndexException(
                 "INDEX_UNAVAILABLE", "provider-body-marker"))
                 .when(knowledgeIndexGateway).stage(anyList());
-        DataAccessResourceFailureException persistenceFailure =
-                new DataAccessResourceFailureException("database-password");
         when(persistenceService.markFailed(
                 eq(33L), eq(0),
                 eq("INGESTION_SEARCH_UNAVAILABLE"), anyString()))
-                .thenThrow(persistenceFailure);
+                .thenThrow(new DataAccessResourceFailureException(
+                        "database-password-provider-body-marker"));
 
-        assertThatThrownBy(() -> service.importLegacy(7L))
-                .isSameAs(persistenceFailure)
-                .isNotInstanceOf(LegacyKnowledgeIngestionException.class);
+        Throwable failure = catchThrowable(() -> service.importLegacy(7L));
+
+        assertSafeGlobalAdvice(
+                failure,
+                "database-password-provider-body-marker",
+                "provider-body-marker");
+        assertThat(failure)
+                .isInstanceOfSatisfying(
+                        LegacyKnowledgeIngestionException.class, ex -> {
+                            assertThat(ex.getStatusCode()).isEqualTo(500);
+                            assertThat(ex.getMessage()).isEqualTo(
+                                    "Ingestion persistence operation failed");
+                            assertThat(ex.getCause()).isNull();
+                            assertThat(ex.getJob()).isNull();
+                        });
     }
 
     @Test
@@ -474,43 +497,98 @@ class LegacyKnowledgeIngestionServiceTest {
     @Test
     void finalizationCompensationFailureRecordsIncompleteDiagnostic() {
         stubExecutable();
-        IllegalStateException databaseFailure =
-                new IllegalStateException("database failure");
         when(persistenceService.finalizeSuccess(33L))
-                .thenThrow(databaseFailure);
+                .thenThrow(new IllegalStateException(
+                        "database-password-provider-body-marker"));
         doThrow(new IllegalStateException("delete failure"))
                 .when(knowledgeIndexGateway).delete(
                         List.of("kb-v22-c0-a", "kb-v22-c1-b"));
+        LegacyIngestionJobView failed =
+                jobView("FAILED", "INGESTION_COMPENSATION_INCOMPLETE");
         when(persistenceService.markFailed(
                 eq(33L), eq(0),
-                eq("INGESTION_COMPENSATION_INCOMPLETE"), anyString()))
-                .thenReturn(jobView(
-                        "FAILED", "INGESTION_COMPENSATION_INCOMPLETE"));
+                eq("INGESTION_COMPENSATION_INCOMPLETE"), eq("Ingestion compensation could not be completed")))
+                .thenReturn(failed);
 
-        assertThatThrownBy(() -> service.importLegacy(7L))
-                .isSameAs(databaseFailure);
+        Throwable failure = catchThrowable(() -> service.importLegacy(7L));
+
+        assertSafeGlobalAdvice(
+                failure, "database-password-provider-body-marker");
+        assertThat(failure).isInstanceOfSatisfying(
+                LegacyKnowledgeIngestionException.class, ex -> {
+                    assertThat(ex.getStatusCode()).isEqualTo(500);
+                    assertThat(ex.getDiagnosticCode()).isEqualTo(
+                            "INGESTION_COMPENSATION_INCOMPLETE");
+                    assertThat(ex.getJob()).isSameAs(failed);
+                    assertThat(ex.getCause()).isNull();
+                });
         verify(knowledgeIndexGateway).activate(
                 List.of("old-es-1", "old-es-2"));
         verify(persistenceService).markFailed(
                 eq(33L), eq(0),
                 eq("INGESTION_COMPENSATION_INCOMPLETE"),
-                eq("摄取补偿未完整完成"));
+                eq("Ingestion compensation could not be completed"));
     }
+
     @Test
-    void finalizationFailureRunsCompensationThenPreservesDatabaseFailure() {
+    void finalizationFailureMarksFailedAfterSuccessfulCompensation() {
         stubExecutable();
-        IllegalStateException databaseFailure =
-                new IllegalStateException("database failure");
         when(persistenceService.finalizeSuccess(33L))
-                .thenThrow(databaseFailure);
-        assertThatThrownBy(() -> service.importLegacy(7L))
-                .isSameAs(databaseFailure);
+                .thenThrow(new DataAccessResourceFailureException(
+                        "database-password-provider-body-marker"));
+        LegacyIngestionJobView failed = jobView("FAILED", null);
+        when(persistenceService.markFailed(
+                eq(33L), eq(0), isNull(),
+                eq("Ingestion persistence operation failed")))
+                .thenReturn(failed);
+
+        Throwable failure = catchThrowable(() -> service.importLegacy(7L));
+
+        assertSafeGlobalAdvice(
+                failure, "database-password-provider-body-marker");
+        assertThat(failure).isInstanceOfSatisfying(
+                LegacyKnowledgeIngestionException.class, ex -> {
+                    assertThat(ex.getStatusCode()).isEqualTo(500);
+                    assertThat(ex.getDiagnosticCode()).isNull();
+                    assertThat(ex.getJob()).isSameAs(failed);
+                    assertThat(ex.getCause()).isNull();
+                });
         verify(knowledgeIndexGateway).delete(
                 List.of("kb-v22-c0-a", "kb-v22-c1-b"));
         verify(knowledgeIndexGateway).activate(
                 List.of("old-es-1", "old-es-2"));
-        verify(persistenceService, never()).markFailed(
-                eq(33L), eq(0), anyString(), anyString());
+        verify(persistenceService).markFailed(
+                eq(33L), eq(0), isNull(),
+                eq("Ingestion persistence operation failed"));
+    }
+
+    @Test
+    void finalizationFailureRecordingFailureIsSanitized() {
+        stubExecutable();
+        when(persistenceService.finalizeSuccess(33L))
+                .thenThrow(new DataAccessResourceFailureException(
+                        "database-password-provider-body-marker"));
+        when(persistenceService.markFailed(
+                eq(33L), eq(0), isNull(),
+                eq("Ingestion persistence operation failed")))
+                .thenThrow(new IllegalStateException(
+                        "mark-failed-secret-marker"));
+
+        Throwable failure = catchThrowable(() -> service.importLegacy(7L));
+
+        assertSafeGlobalAdvice(
+                failure,
+                "database-password-provider-body-marker",
+                "mark-failed-secret-marker");
+        assertThat(failure).isInstanceOfSatisfying(
+                LegacyKnowledgeIngestionException.class, ex -> {
+                    assertThat(ex.getStatusCode()).isEqualTo(500);
+                    assertThat(ex.getDiagnosticCode()).isNull();
+                    assertThat(ex.getMessage()).isEqualTo(
+                            "Ingestion persistence operation failed");
+                    assertThat(ex.getJob()).isNull();
+                    assertThat(ex.getCause()).isNull();
+                });
     }
 
     @ParameterizedTest
@@ -547,6 +625,48 @@ class LegacyKnowledgeIngestionServiceTest {
                 .isInstanceOf(ApiOperationException.class)
                 .extracting("statusCode")
                 .isEqualTo(404);
+    }
+
+    private void assertSafeGlobalAdvice(
+            Throwable failure, String... forbiddenMarkers) {
+        Logger logger = (Logger) LoggerFactory.getLogger(
+                GlobalExceptionHandler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ResponseEntity<?> response = handleThroughGlobalAdvice(failure);
+            assertThat(response.getStatusCode().value()).isEqualTo(500);
+            assertThat(response.getBody()).isInstanceOf(ApiResponse.class);
+            ApiResponse<?> body = (ApiResponse<?>) response.getBody();
+            String responseText = body.getCode() + "\n"
+                    + body.getMessage() + "\n" + body.getData();
+            String logs = appender.list.stream()
+                    .map(event -> event.getFormattedMessage() + "\n"
+                            + (event.getThrowableProxy() == null
+                            ? "" : ThrowableProxyUtil.asString(
+                                    event.getThrowableProxy())))
+                    .reduce("", (left, right) -> left + "\n" + right);
+            assertThat(responseText).doesNotContain(forbiddenMarkers);
+            assertThat(logs).doesNotContain(forbiddenMarkers);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private ResponseEntity<?> handleThroughGlobalAdvice(Throwable failure) {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        if (failure instanceof LegacyKnowledgeIngestionException ingestion) {
+            return handler.handleLegacyIngestion(ingestion);
+        }
+        if (failure instanceof DataAccessException dataAccess) {
+            return handler.handleDataAccess(dataAccess);
+        }
+        if (failure instanceof Exception exception) {
+            return handler.handleUnexpected(exception);
+        }
+        throw new AssertionError("Unexpected throwable type", failure);
     }
 
     private void assertSafeFailure(

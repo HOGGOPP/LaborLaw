@@ -44,6 +44,8 @@ public class LegacyKnowledgeIngestionService {
             "INGESTION_SEARCH_PROTOCOL_ERROR";
     private static final String COMPENSATION_INCOMPLETE =
             "INGESTION_COMPENSATION_INCOMPLETE";
+    private static final String PERSISTENCE_FAILURE_MESSAGE =
+            "Ingestion persistence operation failed";
 
     private final LegalDocumentMapper legalDocumentMapper;
     private final EsIndexService esIndexService;
@@ -148,22 +150,19 @@ public class LegacyKnowledgeIngestionService {
         try {
             return persistenceService.finalizeSuccess(
                     preparation.job().getId());
-        } catch (RuntimeException databaseFailure) {
+        } catch (RuntimeException ignored) {
             boolean compensated = compensate(
                     newDocumentIds,
                     preparation.previousEsDocumentIds());
-            if (!compensated) {
-                try {
-                    persistenceService.markFailed(
-                            preparation.job().getId(),
-                            0,
-                            COMPENSATION_INCOMPLETE,
-                            "摄取补偿未完整完成");
-                } catch (RuntimeException ignored) {
-                    // The safe global database handler owns the original failure.
-                }
-            }
-            throw databaseFailure;
+            String code = compensated
+                    ? null : COMPENSATION_INCOMPLETE;
+            String message = compensated
+                    ? PERSISTENCE_FAILURE_MESSAGE
+                    : "Ingestion compensation could not be completed";
+            LegacyIngestionJobView failedJob = markFailedSafely(
+                    preparation.job().getId(), code, message);
+            throw new LegacyKnowledgeIngestionException(
+                    500, code, message, failedJob);
         }
     }
 
@@ -179,10 +178,24 @@ public class LegacyKnowledgeIngestionService {
                 ? originalCode : COMPENSATION_INCOMPLETE;
         String message = compensated
                 ? originalMessage : "摄取补偿未完整完成";
-        LegacyIngestionJobView failedJob = persistenceService.markFailed(
-                preparation.job().getId(), 0, code, message);
+        LegacyIngestionJobView failedJob = markFailedSafely(
+                preparation.job().getId(), code, message);
         return new LegacyKnowledgeIngestionException(
                 503, code, message, failedJob);
+    }
+
+    private LegacyIngestionJobView markFailedSafely(
+            long jobId, String code, String message) {
+        try {
+            return persistenceService.markFailed(
+                    jobId, 0, code, message);
+        } catch (RuntimeException ignored) {
+            throw new LegacyKnowledgeIngestionException(
+                    500,
+                    null,
+                    PERSISTENCE_FAILURE_MESSAGE,
+                    null);
+        }
     }
 
     private boolean compensate(
