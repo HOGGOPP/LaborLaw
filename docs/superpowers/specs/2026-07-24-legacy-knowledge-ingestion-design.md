@@ -247,7 +247,9 @@ A provider-neutral interface for the formal index:
 - initialize the configured formal index;
 - stage deterministic documents as `INGESTING`;
 - activate one job's deterministic documents as `PUBLISHED`;
-- compensate by deleting that job's documents.
+- supersede the previous version's documents as `SUPERSEDED`;
+- restore previous documents to `PUBLISHED` during compensation;
+- compensate by deleting the new job's documents.
 
 The Elasticsearch adapter uses JDK `HttpClient`, Jackson, fixed timeouts, safe
 diagnostic codes, and no sensitive logging.
@@ -296,14 +298,16 @@ embedding fails, it writes no Elasticsearch documents. It then stages all
 documents with `document_status=INGESTING`. Retrieval accepts only
 `PUBLISHED`.
 
-After all stage writes succeed, activation changes the complete deterministic
-set to `PUBLISHED`. If staging or activation fails, the adapter attempts to
-delete the complete deterministic set and the database job becomes `FAILED`.
-If database finalization fails after activation, the orchestrator also attempts
-the same compensation before surfacing a safe server failure. When the database
-itself is unavailable, a job may remain `RUNNING`; the next operator retry must
-reconcile the deterministic ES IDs before executing again. A retry reconstructs
-and overwrites the same IDs.
+After all stage writes succeed, activation changes the complete new set to
+`PUBLISHED`. The previous current version's deterministic documents are then
+changed to `SUPERSEDED` before database finalization. If staging, activation,
+or supersession fails, compensation deletes every new document and restores
+every previous document to `PUBLISHED` before the database job becomes
+`FAILED`. If database finalization fails after those ES transitions, the
+orchestrator attempts the same compensation before surfacing a safe server
+failure. When the database itself is unavailable, a job may remain `RUNNING`;
+the next operator retry must reconcile both new and previous deterministic ES
+IDs before executing again. A retry reconstructs and overwrites the same IDs.
 
 MySQL and Elasticsearch do not share a transaction. This design provides
 idempotent retry and compensation, not strict distributed atomicity. The
@@ -367,7 +371,8 @@ Use JDK `HttpServer` to verify:
 - the formal index path and mapping;
 - all required payload fields;
 - deterministic document IDs;
-- `INGESTING` staging and `PUBLISHED` activation;
+- `INGESTING` staging, new-version `PUBLISHED` activation, previous-version
+  `SUPERSEDED`, and compensation restoration to `PUBLISHED`;
 - authentication without credential leakage;
 - timeout, authentication, HTTP, malformed-response, partial-item, and
   compensation failures;
@@ -404,8 +409,9 @@ The milestone is accepted when local tests prove that:
    legacy identifiers.
 4. Unchanged imports are idempotent, changed content creates a new version, and
    failed imports can be retried without duplicate rows or ES documents.
-5. A version becomes published only after complete activation, while failures
-   remain observable and non-published.
+5. A version becomes published only after complete activation and old-version
+   supersession; failures restore the previous searchable version and leave the
+   new version observable but non-published.
 6. No new QA endpoint or frontend feature is added.
 7. Tests, packaging, and builds pass with exact results recorded in the
    handoff.
