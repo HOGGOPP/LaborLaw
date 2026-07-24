@@ -24,6 +24,7 @@ import com.laborlaw.ragkbdemo.support.PublicIdGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.TransactionDefinition;
@@ -46,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -93,7 +95,7 @@ class LegacyIngestionPersistenceServiceTest {
     void firstPreparationCreatesDraftFormalRowsAndRunningJob() {
         LegalDocument source = eligibleSource(7L, "\u7b2c\u4e00\u6761\u6b63\u6587");
         String contentHash = sha256(source.getRawText());
-        when(legalDocumentMapper.selectById(7L)).thenReturn(source);
+        when(legalDocumentMapper.selectOne(any())).thenReturn(source);
         when(linkMapper.selectOne(any())).thenReturn(null);
         assignCreatedIds();
 
@@ -242,7 +244,7 @@ class LegacyIngestionPersistenceServiceTest {
         KnowledgeDocument document = formalDocument(21L, 20L);
         KbLegacyImportLink existingLink = link(7L, 21L);
         KbChunkRef oldChunk = chunk(9L, 20L, 19L, "old-es-id", drafts().get(0));
-        when(legalDocumentMapper.selectById(7L)).thenReturn(source);
+        when(legalDocumentMapper.selectOne(any())).thenReturn(source);
         when(linkMapper.selectOne(any())).thenReturn(existingLink);
         when(documentMapper.selectById(21L)).thenReturn(document);
         when(versionMapper.selectOne(any())).thenReturn(null);
@@ -273,9 +275,66 @@ class LegacyIngestionPersistenceServiceTest {
     }
 
     @Test
+    void changedContentReturnsExistingRunningJobAfterLockingLegacyDocument() {
+        LegalDocument changedSource =
+                eligibleSource(7L, "\u5df2\u53d8\u66f4\u7684\u6b63\u6587");
+        String changedHash = sha256(changedSource.getRawText());
+        String runningHash = sha256("\u4e0a\u4e00\u7248\u6b63\u6587");
+        KnowledgeDocument document = formalDocument(21L, 20L);
+        KbDocumentVersion runningVersion = version(22L, 21L, runningHash);
+        KbIngestionJob runningJob = job(33L, 22L, "RUNNING");
+        when(legalDocumentMapper.selectOne(any())).thenReturn(changedSource);
+        when(linkMapper.selectOne(any())).thenReturn(link(7L, 21L));
+        when(documentMapper.selectById(21L)).thenReturn(document);
+        when(versionMapper.selectList(any()))
+                .thenReturn(List.of(runningVersion));
+        when(versionMapper.selectById(22L)).thenReturn(runningVersion);
+        when(jobMapper.selectOne(any())).thenReturn(runningJob);
+        when(chunkMapper.selectList(any())).thenReturn(
+                List.of(chunk(
+                        11L,
+                        22L,
+                        33L,
+                        "running-es-id",
+                        drafts().get(0))),
+                List.of(chunk(
+                        9L,
+                        20L,
+                        19L,
+                        "previous-es-id",
+                        drafts().get(0))));
+
+        LegacyIngestionPreparation result = service.prepare(
+                7L, changedHash, drafts());
+
+        assertThat(result.disposition())
+                .isEqualTo(LegacyIngestionDisposition.RETURN_EXISTING);
+        assertThat(result.job()).isSameAs(runningJob);
+        assertThat(result.version()).isSameAs(runningVersion);
+        assertThat(result.previousEsDocumentIds())
+                .containsExactly("previous-es-id");
+
+        InOrder order = inOrder(
+                legalDocumentMapper, versionMapper, jobMapper);
+        order.verify(legalDocumentMapper).selectOne(argThat(wrapper ->
+                wrapper.getSqlSegment()
+                        .toUpperCase(Locale.ROOT)
+                        .contains("FOR UPDATE")));
+        order.verify(versionMapper).selectList(any());
+        order.verify(jobMapper).selectOne(argThat(wrapper ->
+                wrapper.getSqlSegment()
+                        .toUpperCase(Locale.ROOT)
+                        .contains("STATUS")));
+
+        verify(versionMapper, never()).insert(any(KbDocumentVersion.class));
+        verify(jobMapper, never()).insert(any(KbIngestionJob.class));
+        verify(chunkMapper, never()).insert(any(KbChunkRef.class));
+    }
+
+    @Test
     void changedSourceHashIsRejectedBeforeAnyFormalWrite() {
         LegalDocument source = eligibleSource(7L, "\u5df2\u53d8\u66f4\u7684\u6b63\u6587");
-        when(legalDocumentMapper.selectById(7L)).thenReturn(source);
+        when(legalDocumentMapper.selectOne(any())).thenReturn(source);
 
         assertThatThrownBy(() -> service.prepare(
                 7L, sha256("\u539f\u59cb\u6b63\u6587"), drafts()))
@@ -350,6 +409,7 @@ class LegacyIngestionPersistenceServiceTest {
     void uniqueKeyRacePropagatesThenReloadReadsWinningRowsWithoutWrites() {
         LegalDocument source = eligibleSource(7L, "\u7b2c\u4e00\u6761\u6b63\u6587");
         String hash = sha256(source.getRawText());
+        when(legalDocumentMapper.selectOne(any())).thenReturn(source);
         when(legalDocumentMapper.selectById(7L)).thenReturn(source);
         when(linkMapper.selectOne(any())).thenReturn(null);
         doAnswer(invocation -> {
@@ -546,7 +606,7 @@ class LegacyIngestionPersistenceServiceTest {
         KnowledgeDocument document = formalDocument(21L, 22L);
         KbDocumentVersion version = version(22L, 21L, hash);
         KbIngestionJob job = job(33L, 22L, status);
-        when(legalDocumentMapper.selectById(7L)).thenReturn(source);
+        when(legalDocumentMapper.selectOne(any())).thenReturn(source);
         when(linkMapper.selectOne(any())).thenReturn(link(7L, 21L));
         when(documentMapper.selectById(21L)).thenReturn(document);
         when(versionMapper.selectOne(any())).thenReturn(version);

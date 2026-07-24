@@ -25,6 +25,8 @@ import java.util.regex.Pattern;
 public class ElasticsearchKnowledgeIndexGateway implements KnowledgeIndexGateway {
     private static final Duration TIMEOUT = Duration.ofSeconds(15);
     private static final int DENSE_VECTOR_MAX_DIMENSION = 2048;
+    private static final String RESOURCE_ALREADY_EXISTS =
+            "resource_already_exists_exception";
     private static final Pattern INDEX_NAME_PATTERN =
             Pattern.compile("^[a-z0-9][a-z0-9._-]{0,127}$");
 
@@ -65,7 +67,7 @@ public class ElasticsearchKnowledgeIndexGateway implements KnowledgeIndexGateway
         if (status != 404) {
             throwForStatus(status);
         }
-        mutate("PUT", uri, createIndexBody(), false);
+        createIndex(uri);
     }
 
     @Override
@@ -118,6 +120,39 @@ public class ElasticsearchKnowledgeIndexGateway implements KnowledgeIndexGateway
             throw new IllegalArgumentException("documentIds must not contain blanks");
         }
         return List.copyOf(documentIds);
+    }
+
+    private void createIndex(URI uri) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
+                .timeout(TIMEOUT)
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(
+                        createIndexBody(), StandardCharsets.UTF_8));
+        addBasicAuth(builder);
+        HttpResponse<String> response = sendWithBody(builder.build());
+        int status = response.statusCode();
+        if (isSuccessful(status)) {
+            return;
+        }
+        String body = response.body();
+        if ((status == 400 || status == 409)
+                && body != null
+                && body.contains(RESOURCE_ALREADY_EXISTS)) {
+            return;
+        }
+        throwForStatus(status);
+    }
+
+    private HttpResponse<String> sendWithBody(HttpRequest request) {
+        try {
+            return httpClient.send(
+                    request, HttpResponse.BodyHandlers.ofString());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } catch (IOException | RuntimeException ex) {
+            throw unavailable();
+        }
     }
 
     private void mutate(

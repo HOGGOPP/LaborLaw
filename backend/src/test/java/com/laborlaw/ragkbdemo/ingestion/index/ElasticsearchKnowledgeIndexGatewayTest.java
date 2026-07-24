@@ -151,6 +151,27 @@ class ElasticsearchKnowledgeIndexGatewayTest {
     }
 
     @Test
+    void initializeAcceptsConcurrentResourceAlreadyExistsResponse()
+            throws Exception {
+        startServer((exchange, requestNumber) -> {
+            if ("HEAD".equals(exchange.getRequestMethod())) {
+                respond(exchange, 404, "");
+                return;
+            }
+            respond(
+                    exchange,
+                    400,
+                    "{\"error\":{\"type\":"
+                            + "\"resource_already_exists_exception\"}}");
+        });
+
+        gateway(serverUrl(), 3).initialize();
+
+        assertThat(requests).extracting(CapturedRequest::method)
+                .containsExactly("HEAD", "PUT");
+    }
+
+    @Test
     void stageRejectsDocumentsOutsideIngestingStateBeforeSending() throws Exception {
         startServer((exchange, requestNumber) ->
                 respond(exchange, 201, RESPONSE_BODY_MARKER));

@@ -84,10 +84,27 @@ public class LegacyIngestionPersistenceService {
             String expectedContentHash,
             List<LegacyChunkDraft> chunks
     ) {
-        LegalDocument source = loadAndVerifySource(
+        LegalDocument source = loadAndVerifySourceForUpdate(
                 legacyDocumentId, expectedContentHash);
         List<LegacyChunkDraft> drafts = List.copyOf(chunks);
         KnowledgeDocument document = findOrCreateDocument(source);
+        KbIngestionJob runningJob = findRunningJobForDocument(
+                document.getId());
+        if (runningJob != null) {
+            KbDocumentVersion runningVersion = requireVersion(
+                    runningJob.getDocumentVersionId());
+            return preparation(
+                    LegacyIngestionDisposition.RETURN_EXISTING,
+                    source,
+                    document,
+                    runningVersion,
+                    runningJob,
+                    loadPreparedChunks(
+                            runningVersion.getId(),
+                            runningJob.getId(),
+                            drafts),
+                    loadPreviousEsDocumentIds(document, runningVersion));
+        }
         KbDocumentVersion version = findOrCreateVersion(
                 document, source, expectedContentHash);
         String idempotencyKey = idempotencyKey(
@@ -519,10 +536,24 @@ public class LegacyIngestionPersistenceService {
                 job.getFinishedAt());
     }
 
+    private LegalDocument loadAndVerifySourceForUpdate(
+            long legacyDocumentId, String expectedContentHash) {
+        LegalDocument source = legalDocumentMapper.selectOne(
+                new QueryWrapper<LegalDocument>()
+                        .eq("id", legacyDocumentId)
+                        .last("FOR UPDATE"));
+        return verifySource(source, expectedContentHash);
+    }
+
     private LegalDocument loadAndVerifySource(
             long legacyDocumentId, String expectedContentHash) {
-        LegalDocument source =
-                legalDocumentMapper.selectById(legacyDocumentId);
+        return verifySource(
+                legalDocumentMapper.selectById(legacyDocumentId),
+                expectedContentHash);
+    }
+
+    private LegalDocument verifySource(
+            LegalDocument source, String expectedContentHash) {
         if (source == null) {
             throw new ApiOperationException(404, "\u65e7\u6587\u6863\u4e0d\u5b58\u5728");
         }
@@ -539,6 +570,26 @@ public class LegacyIngestionPersistenceService {
                 new LambdaQueryWrapper<KbLegacyImportLink>()
                         .eq(KbLegacyImportLink::getLegacyDocumentId,
                                 legacyDocumentId));
+    }
+
+    private KbIngestionJob findRunningJobForDocument(long documentId) {
+        List<Long> versionIds = versionMapper.selectList(
+                        new LambdaQueryWrapper<KbDocumentVersion>()
+                                .eq(KbDocumentVersion::getDocumentId,
+                                        documentId))
+                .stream()
+                .map(KbDocumentVersion::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (versionIds.isEmpty()) {
+            return null;
+        }
+        return jobMapper.selectOne(
+                new QueryWrapper<KbIngestionJob>()
+                        .in("document_version_id", versionIds)
+                        .eq("status", JOB_STATUS_RUNNING)
+                        .orderByAsc("id")
+                        .last("LIMIT 1"));
     }
 
     private KbIngestionJob findJob(String idempotencyKey) {

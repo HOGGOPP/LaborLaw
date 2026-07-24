@@ -32,7 +32,7 @@ import java.util.Set;
 public class LegacyKnowledgeIngestionService {
 
     private static final Set<String> EFFECTIVE_STATUSES =
-            Set.of("EFFECTIVE", "ACTIVE", "鏈夋晥", "鐜拌鏈夋晥");
+            Set.of("EFFECTIVE", "ACTIVE", "有效", "现行有效");
 
     private static final String CONFIGURATION =
             "INGESTION_CONFIGURATION_ERROR";
@@ -44,8 +44,6 @@ public class LegacyKnowledgeIngestionService {
             "INGESTION_SEARCH_PROTOCOL_ERROR";
     private static final String COMPENSATION_INCOMPLETE =
             "INGESTION_COMPENSATION_INCOMPLETE";
-    private static final String PERSISTENCE_ERROR =
-            "INGESTION_PERSISTENCE_ERROR";
 
     private final LegalDocumentMapper legalDocumentMapper;
     private final EsIndexService esIndexService;
@@ -154,15 +152,16 @@ public class LegacyKnowledgeIngestionService {
             boolean compensated = compensate(
                     newDocumentIds,
                     preparation.previousEsDocumentIds());
-            String code = compensated
-                    ? PERSISTENCE_ERROR : COMPENSATION_INCOMPLETE;
-            String message = compensated
-                    ? "摄取结果保存失败" : "摄取补偿未完整完成";
-            try {
-                persistenceService.markFailed(
-                        preparation.job().getId(), 0, code, message);
-            } catch (RuntimeException ignored) {
-                // The safe global database handler owns the original failure.
+            if (!compensated) {
+                try {
+                    persistenceService.markFailed(
+                            preparation.job().getId(),
+                            0,
+                            COMPENSATION_INCOMPLETE,
+                            "摄取补偿未完整完成");
+                } catch (RuntimeException ignored) {
+                    // The safe global database handler owns the original failure.
+                }
             }
             throw databaseFailure;
         }
@@ -180,13 +179,8 @@ public class LegacyKnowledgeIngestionService {
                 ? originalCode : COMPENSATION_INCOMPLETE;
         String message = compensated
                 ? originalMessage : "摄取补偿未完整完成";
-        LegacyIngestionJobView failedJob = null;
-        try {
-            failedJob = persistenceService.markFailed(
-                    preparation.job().getId(), 0, code, message);
-        } catch (RuntimeException ignored) {
-            // A persistence diagnostic must not replace the safe error.
-        }
+        LegacyIngestionJobView failedJob = persistenceService.markFailed(
+                preparation.job().getId(), 0, code, message);
         return new LegacyKnowledgeIngestionException(
                 503, code, message, failedJob);
     }
@@ -213,8 +207,11 @@ public class LegacyKnowledgeIngestionService {
             PreparedChunkRef chunk,
             List<Double> vector) {
         String title = preparation.document().getTitle();
-        String sourceLabel = StringUtils.hasText(title)
+        String sourceTitle = StringUtils.hasText(title)
                 ? title.trim() : "旧版法律文档";
+        String groupCode = preparation.source().getGroupCode();
+        String sourceLabel = StringUtils.hasText(groupCode)
+                ? groupCode.trim() : "legacy-import";
         Integer authority = preparation.document().getAuthorityLevel();
         return new KnowledgeIndexDocument(
                 chunk.esDocumentId(),
@@ -223,7 +220,7 @@ public class LegacyKnowledgeIngestionService {
                 chunk.ingestionJobId(),
                 "INGESTING",
                 "CN",
-                sourceLabel,
+                sourceTitle,
                 sourceLabel,
                 chunk.draft().sectionPath(),
                 chunk.draft().articleNo(),
@@ -248,11 +245,13 @@ public class LegacyKnowledgeIngestionService {
         }
         if (failure instanceof KnowledgeIndexException indexFailure) {
             return switch (indexFailure.getDiagnosticCode()) {
-                case "SEARCH_CONFIGURATION_ERROR" ->
+                case "INDEX_CONFIGURATION_ERROR" ->
                         new Failure(CONFIGURATION, "摄取服务配置错误");
-                case "SEARCH_UNAVAILABLE" ->
+                case "INDEX_UNAVAILABLE" ->
                         new Failure(SEARCH_UNAVAILABLE,
                                 "正式知识索引暂时不可用");
+                case "INDEX_PROTOCOL_ERROR" -> new Failure(
+                        SEARCH_PROTOCOL, "正式知识索引响应异常");
                 default -> new Failure(
                         SEARCH_PROTOCOL, "正式知识索引响应异常");
             };

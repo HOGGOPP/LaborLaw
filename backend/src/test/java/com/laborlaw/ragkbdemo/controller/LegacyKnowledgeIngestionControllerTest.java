@@ -15,6 +15,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -170,6 +171,28 @@ class LegacyKnowledgeIngestionControllerTest {
                 .doesNotContain("authorization")
                 .doesNotContain("api_key")
                 .doesNotContain("local-admin-token");
+    }
+
+    @Test
+    void postMapsFailureRecordingDatabaseErrorToSafeInternalServerError()
+            throws Exception {
+        when(service.importLegacy(7L)).thenThrow(
+                new DataAccessResourceFailureException(
+                        "database-password-provider-body-marker"));
+
+        MvcResult result = mockMvc.perform(post(
+                        "/api/admin/knowledge/imports/legacy/{legacyDocumentId}",
+                        7L)
+                        .header("X-Admin-Token", ADMIN_TOKEN))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.code").value(500))
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString())
+                .doesNotContain(
+                        "database-password",
+                        "provider-body-marker");
     }
 
     @Test

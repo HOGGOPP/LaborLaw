@@ -20,10 +20,12 @@ import com.laborlaw.ragkbdemo.rag.retrieval.RagRetrievalException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.io.PrintWriter;
@@ -74,7 +76,7 @@ class LegacyKnowledgeIngestionServiceTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "EFFECTIVE", "effective", "ACTIVE", "鏈夋晥", "鐜拌鏈夋晥"})
+            "EFFECTIVE", "effective", "ACTIVE", "有效", "现行有效"})
     void acceptsApprovedEffectiveStatuses(String status) {
         LegalDocument source = source(status, "第一条 正文");
         when(legalDocumentMapper.selectById(7L)).thenReturn(source);
@@ -88,7 +90,9 @@ class LegacyKnowledgeIngestionServiceTest {
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {"DRAFT", "EXPIRED", "REPEALED", "鏈煡"})
+    @ValueSource(strings = {
+            "DRAFT", "EXPIRED", "REPEALED", "未知",
+            "鏈夋晥", "鐜拌鏈夋晥"})
     void rejectsUnapprovedEffectiveStatuses(String status) {
         when(legalDocumentMapper.selectById(7L))
                 .thenReturn(source(status, "第一条 正文"));
@@ -221,10 +225,33 @@ class LegacyKnowledgeIngestionServiceTest {
             assertThat(document.documentVersionId()).isPositive();
             assertThat(document.ingestionJobId()).isPositive();
             assertThat(document.jurisdictionCode()).isEqualTo("CN");
-            assertThat(document.sourceLabel()).isNotBlank();
+            assertThat(document.sourceTitle()).isEqualTo("劳动法");
+            assertThat(document.sourceLabel()).isEqualTo("legacy-import");
             assertThat(document.authorityLevel()).isEqualTo(3);
             assertThat(document.effectiveFrom()).isNull();
             assertThat(document.effectiveTo()).isNull();
+        });
+    }
+
+    @Test
+    void usesTrimmedLegacyGroupCodeAsSourceLabel() {
+        stubSourceAndChunks();
+        LegacyIngestionPreparation preparation = executablePreparation();
+        preparation.source().setGroupCode("  labor-law-cn  ");
+        when(persistenceService.prepare(eq(7L), anyString(), anyList()))
+                .thenReturn(preparation);
+        when(embeddingGateway.embed(anyString()))
+                .thenReturn(List.of(0.1, 0.2));
+        when(persistenceService.finalizeSuccess(33L))
+                .thenReturn(jobView("SUCCEEDED", null));
+
+        service.importLegacy(7L);
+
+        ArgumentCaptor<List<KnowledgeIndexDocument>> captor = listCaptor();
+        verify(knowledgeIndexGateway).stage(captor.capture());
+        assertThat(captor.getValue()).allSatisfy(document -> {
+            assertThat(document.sourceTitle()).isEqualTo("劳动法");
+            assertThat(document.sourceLabel()).isEqualTo("labor-law-cn");
         });
     }
 
@@ -288,7 +315,7 @@ class LegacyKnowledgeIngestionServiceTest {
     void stageFailureDeletesNewDocumentsAndReactivatesOldVersion() {
         stubExecutable();
         doThrow(new KnowledgeIndexException(
-                "SEARCH_UNAVAILABLE", "provider-body-marker"))
+                "INDEX_UNAVAILABLE", "provider-body-marker"))
                 .when(knowledgeIndexGateway).stage(anyList());
         LegacyIngestionJobView failed =
                 jobView("FAILED", "INGESTION_SEARCH_UNAVAILABLE");
@@ -310,11 +337,30 @@ class LegacyKnowledgeIngestionServiceTest {
                 List.of("old-es-1", "old-es-2"));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "INDEX_CONFIGURATION_ERROR, INGESTION_CONFIGURATION_ERROR",
+            "INDEX_UNAVAILABLE, INGESTION_SEARCH_UNAVAILABLE",
+            "INDEX_PROTOCOL_ERROR, INGESTION_SEARCH_PROTOCOL_ERROR"
+    })
+    void mapsKnowledgeIndexGatewayDiagnostics(
+            String gatewayCode,
+            String ingestionCode
+    ) {
+        stubExecutable();
+        doThrow(new KnowledgeIndexException(
+                gatewayCode, "provider-body-marker"))
+                .when(knowledgeIndexGateway).stage(anyList());
+        stubFailureView(ingestionCode);
+
+        assertSafeFailure(ingestionCode, "provider-body-marker");
+    }
+
     @Test
     void activationFailureIsMappedToSearchProtocolFailure() {
         stubExecutable();
         doThrow(new KnowledgeIndexException(
-                "SEARCH_PROTOCOL_ERROR", "provider-body-marker"))
+                "INDEX_PROTOCOL_ERROR", "provider-body-marker"))
                 .when(knowledgeIndexGateway)
                 .activate(List.of("kb-v22-c0-a", "kb-v22-c1-b"));
         stubFailureView("INGESTION_SEARCH_PROTOCOL_ERROR");
@@ -331,7 +377,7 @@ class LegacyKnowledgeIngestionServiceTest {
     void supersessionFailureRestoresOldPublishedVersion() {
         stubExecutable();
         doThrow(new KnowledgeIndexException(
-                "SEARCH_UNAVAILABLE", "provider-body-marker"))
+                "INDEX_UNAVAILABLE", "provider-body-marker"))
                 .when(knowledgeIndexGateway).supersede(
                         List.of("old-es-1", "old-es-2"));
         stubFailureView("INGESTION_SEARCH_UNAVAILABLE");
@@ -349,7 +395,7 @@ class LegacyKnowledgeIngestionServiceTest {
     void compensationFailureUsesFixedSafeDiagnostic() {
         stubExecutable();
         doThrow(new KnowledgeIndexException(
-                "SEARCH_UNAVAILABLE", "provider-body-marker"))
+                "INDEX_UNAVAILABLE", "provider-body-marker"))
                 .when(knowledgeIndexGateway).stage(anyList());
         doThrow(new IllegalStateException("secret-api-key"))
                 .when(knowledgeIndexGateway).delete(anyList());
@@ -382,19 +428,21 @@ class LegacyKnowledgeIngestionServiceTest {
     }
 
     @Test
-    void failureRecordingCannotMaskOriginalSafeError() {
+    void failureRecordingFailureEscapesToSafeGlobalHandler() {
         stubExecutable();
         doThrow(new KnowledgeIndexException(
-                "SEARCH_UNAVAILABLE", "provider-body-marker"))
+                "INDEX_UNAVAILABLE", "provider-body-marker"))
                 .when(knowledgeIndexGateway).stage(anyList());
+        DataAccessResourceFailureException persistenceFailure =
+                new DataAccessResourceFailureException("database-password");
         when(persistenceService.markFailed(
                 eq(33L), eq(0),
                 eq("INGESTION_SEARCH_UNAVAILABLE"), anyString()))
-                .thenThrow(new IllegalStateException("database-password"));
+                .thenThrow(persistenceFailure);
 
-        assertSafeFailure(
-                "INGESTION_SEARCH_UNAVAILABLE",
-                "provider-body-marker", "database-password");
+        assertThatThrownBy(() -> service.importLegacy(7L))
+                .isSameAs(persistenceFailure)
+                .isNotInstanceOf(LegacyKnowledgeIngestionException.class);
     }
 
     @Test
@@ -405,7 +453,7 @@ class LegacyKnowledgeIngestionServiceTest {
         when(embeddingGateway.embed(anyString()))
                 .thenReturn(List.of(0.1, 0.2));
         doThrow(new KnowledgeIndexException(
-                "SEARCH_UNAVAILABLE", "first failure"))
+                "INDEX_UNAVAILABLE", "first failure"))
                 .doNothing()
                 .when(knowledgeIndexGateway).stage(anyList());
         stubFailureView("INGESTION_SEARCH_UNAVAILABLE");
@@ -455,18 +503,13 @@ class LegacyKnowledgeIngestionServiceTest {
                 new IllegalStateException("database failure");
         when(persistenceService.finalizeSuccess(33L))
                 .thenThrow(databaseFailure);
-        when(persistenceService.markFailed(
-                eq(33L), eq(0), anyString(), anyString()))
-                .thenReturn(jobView(
-                        "FAILED", "INGESTION_PERSISTENCE_ERROR"));
-
         assertThatThrownBy(() -> service.importLegacy(7L))
                 .isSameAs(databaseFailure);
         verify(knowledgeIndexGateway).delete(
                 List.of("kb-v22-c0-a", "kb-v22-c1-b"));
         verify(knowledgeIndexGateway).activate(
                 List.of("old-es-1", "old-es-2"));
-        verify(persistenceService).markFailed(
+        verify(persistenceService, never()).markFailed(
                 eq(33L), eq(0), anyString(), anyString());
     }
 
