@@ -7,7 +7,7 @@
 - 当前唯一开发仓库：`D:\AI_project\LaborLaw-import-wy-core`
 - GitHub 目标仓库：`HOGGOPP/LaborLaw`
 - 当前开发分支：`codex/import-wy-core`
-- 当前 HEAD：以接手时 `git log -1 --oneline` 的结果为准；本轮 Flyway 功能提交为 `d74c0df`
+- 当前 HEAD：以接手时 `git log -1 --oneline` 的结果为准；本轮正式 legacy 摄取实现提交为 `421be2c`、`3d0880d`、`fa24b6f`、`a42b245`、`fb81a06`
 - 同学的原始项目只读目录：`D:\AI_project\LaborLawAI-team`
 - 原始来源：`wonin51/LaborLawAI` 的 `wy` 分支，来源提交为 `f8a51115e01265037efa3d1f9b5471228f175e31`
 
@@ -77,6 +77,12 @@ git log -5 --oneline --decorate
 - Lesson 2 的 QA 持久化映射：`qa_session`、`qa_answer_claim`、`ai_generation_run` 实体、Mapper 和持久化状态枚举均已有契约测试保护。
 - Lesson 2 的检索领域契约：不可变请求/结果/命中模型、Embedding 与候选检索网关边界、法律检索过滤、去重、排序、截断策略，以及 Elasticsearch `_search` 适配器。
 - Lesson 2 的生成领域契约：提供方中立的聊天请求、响应和网关边界，以及 OpenAI 兼容聊天 HTTP 适配器和安全诊断码。
+- Flyway V4 的 `kb_legacy_import_link` 桥接表，只把 legacy `legal_document` 映射到正式 `kb_document`；没有修改 legacy 表结构。
+- 正式摄取持久化映射：`kb_document_version`、`kb_ingestion_job`、`kb_legacy_import_link` 的实体和 Mapper，以及正式 `kb_chunk_ref`、版本和任务写入。
+- 正式知识索引网关：使用独立的 `RAG_AI_KNOWLEDGE_INDEX`（默认 `legal_knowledge_index_v1`），写入可信 `chunk_ref_id`、`document_version_id`、`ingestion_job_id` 和 `document_status`，供现有检索适配器建立引用链。
+- 同步 legacy 摄取编排：校验并切分 legacy 文档、生成 Embedding、初始化正式索引、先以 `INGESTING` staging，再激活新文档并 supersede 旧版本；数据库最终发布版本和文档，失败时删除新索引文档并恢复旧版本激活状态。
+- 受配置型管理员权限保护的摄取接口：`POST /api/admin/knowledge/imports/legacy/{legacyDocumentId}` 启动同步摄取，`GET /api/admin/knowledge/imports/{jobKey}` 查询任务状态；写接口要求 `KNOWLEDGE_WRITE`，读接口要求 `KNOWLEDGE_READ`。
+- 基于 `legacy document id + content SHA-256` 的幂等键：`RUNNING`/`SUCCEEDED` 返回既有任务，`FAILED` 任务可递增 attempt 后重试，并处理并发唯一键竞争。
 
 前端已经具备：
 
@@ -95,17 +101,19 @@ git log -5 --oneline --decorate
 
 ## 五、最近一次验证结果
 
-2026-07-24（Lesson 2 RAG retrieval foundation）的新鲜验证结果：
+2026-07-24（正式 legacy 摄取里程碑）的新鲜验证结果：
 
-- 聚焦后端测试：`QaPersistenceMappingContractTest`、`RagRetrievalDomainTest`、`LegalRetrievalServiceTest`、`ElasticsearchRetrievalCandidateGatewayTest`、`ChatGenerationGatewayTest` 共 43 项通过，0 失败、0 错误、0 跳过。
-- 完整后端测试：103 项通过，0 失败、0 错误、0 跳过。
-- 后端 `mvn package -DskipTests` 成功。
-- 固定基线前端差异检查 `git diff --name-only 706ca62..HEAD -- frontend` 无输出；本轮未改变前端。
-- 前端 Vitest：5 个测试文件、22 项测试通过，0 失败；这是在本仓库 `frontend` 目录运行得到的本地新鲜实际计数。
-- 前端 `npm.cmd run build` 成功（Vite 转换 1,652 个模块）；构建仍提示第三方 `@vueuse/core` PURE 注释，未阻断构建。
-- `git diff --check` 未报告空白错误（仅提示预先存在的数据库设计文档 LF/CRLF 工作区警告）。
+- 聚焦后端测试：`FlywayMigrationContractTest`、`FormalIngestionMappingContractTest`、`PublicIdGeneratorTest`、`ElasticsearchKnowledgeIndexGatewayTest`、`ElasticsearchRetrievalCandidateGatewayTest`、`LegacyIngestionPersistenceServiceTest`、`LegacyKnowledgeIngestionServiceTest`、`LegacyKnowledgeIngestionControllerTest` 共 140 项通过，0 失败、0 错误、0 跳过。
+- 完整后端测试：221 项通过，0 失败、0 错误、0 跳过。
+- 后端 `mvn package -DskipTests` 退出 0，并生成可执行 Spring Boot jar。
+- 固定设计基线前端差异检查 `git diff --name-only f016150..HEAD -- frontend` 无输出；本轮没有 frontend feature change。
+- 前端 Vitest：5 个测试文件、22 项测试通过；命令退出 0。
+- 前端 `npm.cmd run build` 退出 0，Vite 转换 1,652 个模块；仅有第三方 `@vueuse/core` PURE 注释警告，未阻断构建。
+- `/api/qa/ask` 和敏感摄取日志的 `rg` 扫描均无匹配（`rg` 对“无匹配”返回退出码 1）；`LegalDocumentIndexService` 与 Flyway V1–V3 的固定基线差异均为空。
+- `git diff --check` 无空白错误，仅提示预先保留的数据库设计文档 LF/CRLF 工作区警告；验证时 `git status --short` 也只显示该受保护文档。
+- 首次从仓库根目录调用 Maven 因没有 `pom.xml` 明确失败，随后从正确的 `backend` 目录重跑；首次 backend 聚焦测试又因沙箱禁止 Maven 依赖网络访问失败，获批访问后按原测试选择重跑成功。上述两次失败不计入通过结果。
 
-这些测试覆盖本地实现边界、Mock 和本地 HTTP server 场景；并不证明真实 MySQL、Elasticsearch、Embedding 或 Chat 服务连通性。现有 legacy Elasticsearch 文档尚不含可信的 `chunk_ref_id` 和 `document_version_id`，因此检索适配器会拒绝这类无法建立可靠引用链的旧文档。
+这些测试覆盖本地实现边界、Mock 和本地 HTTP server 场景；没有验证真实 MySQL、Elasticsearch、Embedding 或 Chat 服务连通性，也没有证明已成功摄取任何真实文档。legacy 表和 legacy Elasticsearch 索引 `legal_chunk_index_g5` 保持不变。既有 legacy Elasticsearch 文档仍缺少可信的 `chunk_ref_id` 和 `document_version_id`，与正式检索引用契约不兼容；今后通过新摄取链路成功提升的文档会写入独立正式索引，并带有可追溯的正式引用字段。
 ## 六、当前真实完成度
 
 - 第一阶段工程骨架：约 95%，基本完成。
@@ -119,8 +127,8 @@ git log -5 --oneline --decorate
 
 1. 缺少真正的 RAG 问答闭环：尚无完整的“提问、检索、生成、引用、保存”接口。
 2. 智能咨询和合同审查前端目前主要是静态演示或占位内容。
-3. 文件上传、解析、切块、Embedding、索引任务、失败重试和发布流程尚未完整串联。
-4. Flyway 当前只覆盖主线所需最小表集合，完整设计中的其余表仍需按功能逐步迁移。
+3. legacy 法律文档的切块、Embedding、正式索引、任务、失败重试和版本发布已经同步串联；通用文件上传和解析入口仍未接入该链路。
+4. Flyway V4 只增加 legacy-to-formal 桥接表；完整设计中的其余表仍需按功能逐步迁移。
 5. V1–V3 尚缺少真实 MySQL 8/Testcontainers 执行验证，当前只有静态迁移契约测试。
 6. Java 实体、Mapper 和业务服务只覆盖完整数据库设计的一部分。
 7. `/api/qa/**` 和 `/api/knowledge/**` 目前缺少完整登录、权限和数据隔离。
@@ -128,14 +136,16 @@ git log -5 --oneline --decorate
 9. CORS 配置较宽松，上线前需要收紧。
 10. 测试以 Mock 为主，缺少 MySQL、Elasticsearch 和模型服务的端到端集成测试。
 11. 尚无 GitHub Actions、Dockerfile、Docker Compose、自动部署和安全扫描。
-12. 现有 legacy Elasticsearch 文档没有可信的 `chunk_ref_id` 和 `document_version_id`；在摄取链路发出新的检索文档契约或提供兼容索引 fixture 前，不能将其用于可引用的 RAG 回答。
+12. 现有 legacy Elasticsearch 文档没有可信的 `chunk_ref_id` 和 `document_version_id`，仍不能用于可引用的 RAG 回答；只有新摄取链路成功提升到正式索引的文档才满足引用契约。
+13. 摄取目前在请求线程内同步执行；若进程在任务创建后、成功或失败状态落库前崩溃，任务可能长期停留在 `RUNNING`，尚无租约、超时回收或后台恢复机制。
+14. 当前未用真实外部服务产出兼容正式索引 fixture 或真实提升文档，不能仅凭 Mock 测试启动 `/api/qa/ask` 实现。
 
 ## 八、建议的后续开发顺序
 
 建议先处理以下主线，不要同时铺开大量占位模块：
 
-1. Lesson 3：仅在摄取链路能够发出检索文档契约（包含可信 `chunk_ref_id` 和 `document_version_id`），或已有兼容索引 fixture 后，实现 `/api/qa/ask` 的最小后端闭环。
-2. 在上述前提具备后，实现真实的 `/api/qa/ask`：问题入库、检索、引用筛选、模型生成、结构化回答和历史保存。
+1. 先用兼容正式索引 fixture，或在真实 MySQL、Elasticsearch 和 Embedding 环境中成功提升至少一份文档，确认可检索到可信 `chunk_ref_id` 和 `document_version_id`。
+2. 仅在上述前提具备后，实施 Lesson 3 的真实 `/api/qa/ask` 最小后端闭环：问题入库、检索、引用筛选、模型生成、结构化回答和历史保存。
 3. 把前端智能咨询页面接入真实接口，展示回答状态、法律依据和错误状态。
 4. 完成知识文档上传、解析、切块、向量化、索引和任务状态闭环。
 5. 增加身份认证、QA 数据隔离、管理员 RBAC、隐私和保留策略。
@@ -154,6 +164,6 @@ git log -5 --oneline --decorate
 
 ## 十、接手后的第一项任务
 
-先确认摄取链路能否发出包含可信 `chunk_ref_id` 和 `document_version_id` 的检索文档契约；若不能，先提供兼容索引 fixture。仅在此前提具备后，推荐下一项为 Lesson 3 的真实 `/api/qa/ask` 最小后端闭环，并先补 MySQL Testcontainers 迁移执行测试，消除当前最重要的数据库验证缺口。
+代码和契约测试已经确认新摄取链路会发出包含可信 `chunk_ref_id` 和 `document_version_id` 的正式检索文档；但真实 MySQL、Elasticsearch 和 Embedding 连通性尚未验证，也未验证任何真实提升文档。先提供兼容正式索引 fixture，或在真实外部环境成功提升一份文档；仅在此前提具备后，推荐下一项为 Lesson 3 的真实 `/api/qa/ask` 最小后端闭环。并优先补 MySQL Testcontainers 迁移执行测试，消除当前重要的数据库验证缺口。
 
 在开始编码前，给出范围明确的实现方案；完成后重新运行后端测试、前端测试和生产构建，并更新本交接文档中的完成度与最新验证结果。
