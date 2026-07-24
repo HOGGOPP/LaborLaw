@@ -3,6 +3,8 @@ package com.laborlaw.ragkbdemo.controller;
 import com.laborlaw.ragkbdemo.exception.AdminAuthException;
 import com.laborlaw.ragkbdemo.exception.ApiOperationException;
 import com.laborlaw.ragkbdemo.exception.EsOperationException;
+import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionJobView;
+import com.laborlaw.ragkbdemo.ingestion.LegacyKnowledgeIngestionException;
 import com.laborlaw.ragkbdemo.vo.ApiResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +65,16 @@ public class GlobalExceptionHandler {
         HttpStatus status = HttpStatus.valueOf(ex.getStatusCode());
         return ResponseEntity.status(status)
                 .body(ApiResponse.error(ex.getStatusCode(), ex.getMessage(), null));
+    }
+
+    @ExceptionHandler(LegacyKnowledgeIngestionException.class)
+    public ResponseEntity<ApiResponse<LegacyIngestionJobView>> handleLegacyIngestion(
+            LegacyKnowledgeIngestionException ex) {
+        return ResponseEntity.status(ex.getStatusCode())
+                .body(ApiResponse.error(
+                        ex.getStatusCode(),
+                        ex.getMessage(),
+                        ex.getJob()));
     }
 
     @ExceptionHandler(DataAccessException.class)
