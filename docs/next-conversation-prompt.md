@@ -7,7 +7,7 @@
 - 当前唯一开发仓库：`D:\AI_project\LaborLaw-import-wy-core`
 - GitHub 目标仓库：`HOGGOPP/LaborLaw`
 - 当前开发分支：`codex/import-wy-core`
-- 当前 HEAD：以接手时 `git log -1 --oneline` 的结果为准；本轮正式 legacy 摄取实现提交为 `421be2c`、`3d0880d`、`fa24b6f`、`a42b245`、`fb81a06`
+- 当前 HEAD：以接手时 `git log -1 --oneline` 的结果为准；正式 legacy 摄取实现、里程碑与复审提交为 `421be2c`、`3d0880d`、`fa24b6f`、`a42b245`、`fb81a06`、`744b449`、`a63effb`、`ddf34cf`
 - 同学的原始项目只读目录：`D:\AI_project\LaborLawAI-team`
 - 原始来源：`wonin51/LaborLawAI` 的 `wy` 分支，来源提交为 `f8a51115e01265037efa3d1f9b5471228f175e31`
 
@@ -101,11 +101,13 @@ git log -5 --oneline --decorate
 
 ## 五、最近一次验证结果
 
-2026-07-24（正式 legacy 摄取里程碑）的新鲜验证结果：
+2026-07-24（正式 legacy 摄取里程碑及两轮复审修复）的最终新鲜验证结果：
 
-- 聚焦后端测试：`FlywayMigrationContractTest`、`FormalIngestionMappingContractTest`、`PublicIdGeneratorTest`、`ElasticsearchKnowledgeIndexGatewayTest`、`ElasticsearchRetrievalCandidateGatewayTest`、`LegacyIngestionPersistenceServiceTest`、`LegacyKnowledgeIngestionServiceTest`、`LegacyKnowledgeIngestionControllerTest` 共 140 项通过，0 失败、0 错误、0 跳过。
-- 完整后端测试：221 项通过，0 失败、0 错误、0 跳过。
+- 聚焦后端测试：`FlywayMigrationContractTest`、`FormalIngestionMappingContractTest`、`PublicIdGeneratorTest`、`ElasticsearchKnowledgeIndexGatewayTest`、`ElasticsearchRetrievalCandidateGatewayTest`、`LegacyIngestionPersistenceServiceTest`、`LegacyKnowledgeIngestionServiceTest`、`LegacyKnowledgeIngestionControllerTest` 共 150 项通过，0 失败、0 错误、0 跳过。
+- 完整后端测试：231 项通过，0 失败、0 错误、0 跳过。
 - 后端 `mvn package -DskipTests` 退出 0，并生成可执行 Spring Boot jar。
+- 第二轮 TDD RED：`LegacyKnowledgeIngestionServiceTest` 47 项中 4 项按预期失败，直接复现原始持久化异常进入全局 throwable 日志，以及 finalization 补偿成功后未尝试 `markFailed`；修复后该类 47/47，通过真实 Logback appender 与 `ApiResponse` 字段扫描验证 marker 不进入日志或响应。
+- finalization 失败现在始终先补偿再 best-effort 标记任务 `FAILED`；补偿成功时使用空错误码和固定安全消息返回无 cause 的 500，补偿不完整时保留 `INGESTION_COMPENSATION_INCOMPLETE`，任何 `markFailed` Runtime/DataAccess 失败都转换为固定、无 cause 的安全 500。
 - 固定设计基线前端差异检查 `git diff --name-only f016150..HEAD -- frontend` 无输出；本轮没有 frontend feature change。
 - 前端 Vitest：5 个测试文件、22 项测试通过；命令退出 0。
 - 前端 `npm.cmd run build` 退出 0，Vite 转换 1,652 个模块；仅有第三方 `@vueuse/core` PURE 注释警告，未阻断构建。
