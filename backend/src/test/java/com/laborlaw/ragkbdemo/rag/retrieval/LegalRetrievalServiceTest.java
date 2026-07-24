@@ -93,6 +93,42 @@ class LegalRetrievalServiceTest {
                 .isEqualTo("SEARCH_UNAVAILABLE");
     }
 
+    @Test
+    void rejectsDifferentQuoteFromAnAlreadyAcceptedVersion() {
+        LegalRetrievalService service = new LegalRetrievalService(
+                embedding(List.of(0.1, 0.2), 2),
+                (vector, limit) -> List.of(
+                        candidate(1L, 10L, 0.90, 1, "PUBLISHED", "CN",
+                                AS_OF.minusYears(1), null, "first quote"),
+                        candidate(2L, 10L, 0.80, 1, "PUBLISHED", "CN",
+                                AS_OF.minusYears(1), null, "second quote")));
+
+        RagRetrievalResult result = service.retrieve(
+                new RagRetrievalRequest("wage question", 5, 0.6, "CN", AS_OF));
+
+        assertThat(result.hits()).extracting(RagRetrievalHit::chunkRefId)
+                .containsExactly(1L);
+    }
+
+    @Test
+    void duplicateQuoteDoesNotReserveRejectedCandidatesVersion() {
+        LegalRetrievalService service = new LegalRetrievalService(
+                embedding(List.of(0.1, 0.2), 2),
+                (vector, limit) -> List.of(
+                        candidate(1L, 10L, 0.90, 1, "PUBLISHED", "CN",
+                                AS_OF.minusYears(1), null, "same quote"),
+                        candidate(2L, 20L, 0.80, 1, "PUBLISHED", "CN",
+                                AS_OF.minusYears(1), null, "same, quote!"),
+                        candidate(3L, 20L, 0.70, 1, "PUBLISHED", "CN",
+                                AS_OF.minusYears(1), null, "unique quote")));
+
+        RagRetrievalResult result = service.retrieve(
+                new RagRetrievalRequest("wage question", 5, 0.6, "CN", AS_OF));
+
+        assertThat(result.hits()).extracting(RagRetrievalHit::chunkRefId)
+                .containsExactly(1L, 3L);
+    }
+
     private RagRetrievalRequest request() {
         return new RagRetrievalRequest("工资问题", 5, 0.6, "CN", AS_OF);
     }

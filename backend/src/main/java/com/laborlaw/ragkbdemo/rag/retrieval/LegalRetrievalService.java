@@ -67,8 +67,10 @@ public class LegalRetrievalService {
                 .sorted(candidateOrder())
                 .forEach(candidate -> {
                     String normalizedQuote = normalizeQuote(candidate.quote());
-                    if (versions.add(candidate.documentVersionId())
-                            && normalizedQuotes.add(normalizedQuote)) {
+                    if (!versions.contains(candidate.documentVersionId())
+                            && !normalizedQuotes.contains(normalizedQuote)) {
+                        versions.add(candidate.documentVersionId());
+                        normalizedQuotes.add(normalizedQuote);
                         accepted.add(candidate);
                     }
                 });

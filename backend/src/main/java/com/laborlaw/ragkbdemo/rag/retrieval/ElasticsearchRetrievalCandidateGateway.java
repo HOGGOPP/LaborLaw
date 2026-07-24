@@ -89,6 +89,10 @@ public class ElasticsearchRetrievalCandidateGateway
                         "SEARCH_CONFIGURATION_ERROR",
                         "search authentication is not configured correctly");
             }
+            if (response.statusCode() == 408 || response.statusCode() == 429) {
+                throw new RagRetrievalException(
+                        "SEARCH_UNAVAILABLE", "search service is temporarily unavailable");
+            }
             if (response.statusCode() >= 400 && response.statusCode() < 500) {
                 throw new RagRetrievalException(
                         "SEARCH_PROTOCOL_ERROR",
@@ -162,7 +166,9 @@ public class ElasticsearchRetrievalCandidateGateway
     }
 
     private boolean isLong(JsonNode node) {
-        return node.isIntegralNumber() && node.canConvertToLong();
+        return node.isIntegralNumber()
+                && node.canConvertToLong()
+                && node.longValue() > 0;
     }
 
     private URI searchUri() {

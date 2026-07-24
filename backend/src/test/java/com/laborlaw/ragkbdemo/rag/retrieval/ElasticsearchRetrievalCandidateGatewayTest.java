@@ -119,7 +119,7 @@ class ElasticsearchRetrievalCandidateGatewayTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {400, 404, 429})
+    @ValueSource(ints = {400, 404})
     void mapsOtherClientErrorsToProtocolError(int status) throws Exception {
         ElasticsearchRetrievalCandidateGateway gateway = gateway(
                 status, "", new AtomicReference<>(), new AtomicReference<>());
@@ -128,12 +128,38 @@ class ElasticsearchRetrievalCandidateGatewayTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {500, 503})
-    void mapsServerErrorsToSearchUnavailable(int status) throws Exception {
+    @ValueSource(ints = {408, 429, 500, 503})
+    void mapsTransientAndServerErrorsToSearchUnavailable(int status) throws Exception {
         ElasticsearchRetrievalCandidateGateway gateway = gateway(
                 status, "", new AtomicReference<>(), new AtomicReference<>());
 
         assertDiagnosticCode(gateway, "SEARCH_UNAVAILABLE");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    void rejectsNonPositiveChunkReferenceIds(long id) throws Exception {
+        ElasticsearchRetrievalCandidateGateway gateway = gateway(
+                200,
+                SUCCESS_RESPONSE.replace("\"chunk_ref_id\": 11",
+                        "\"chunk_ref_id\": " + id),
+                new AtomicReference<>(),
+                new AtomicReference<>());
+
+        assertDiagnosticCode(gateway, "SEARCH_PROTOCOL_ERROR");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    void rejectsNonPositiveDocumentVersionIds(long id) throws Exception {
+        ElasticsearchRetrievalCandidateGateway gateway = gateway(
+                200,
+                SUCCESS_RESPONSE.replace("\"document_version_id\": 22",
+                        "\"document_version_id\": " + id),
+                new AtomicReference<>(),
+                new AtomicReference<>());
+
+        assertDiagnosticCode(gateway, "SEARCH_PROTOCOL_ERROR");
     }
 
     private ElasticsearchRetrievalCandidateGateway gateway(
