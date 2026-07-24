@@ -33,8 +33,24 @@ class FlywayMigrationContractTest {
         assertThat(names).containsExactly(
                 "V1__knowledge_and_legacy_index_schema.sql",
                 "V2__qa_and_ai_schema.sql",
-                "V3__cross_domain_constraints_and_seed.sql"
+                "V3__cross_domain_constraints_and_seed.sql",
+                "V4__legacy_knowledge_ingestion_bridge.sql"
         );
+    }
+
+    @Test
+    void v4AddsNonDestructiveLegacyImportBridge() throws IOException {
+        String sql = Files.readString(
+                MIGRATIONS.resolve("V4__legacy_knowledge_ingestion_bridge.sql"),
+                StandardCharsets.UTF_8);
+
+        assertThat(sql)
+                .contains("CREATE TABLE `kb_legacy_import_link`")
+                .contains("UNIQUE KEY `uk_legacy_import_legacy` (`legacy_document_id`)")
+                .contains("UNIQUE KEY `uk_legacy_import_document` (`document_id`)")
+                .contains("FOREIGN KEY (`legacy_document_id`) REFERENCES `legal_document` (`id`) ON DELETE RESTRICT")
+                .contains("FOREIGN KEY (`document_id`) REFERENCES `kb_document` (`id`) ON DELETE CASCADE");
+        assertThat(DESTRUCTIVE_SQL.matcher(sql).find()).isFalse();
     }
 
     @Test

@@ -8,25 +8,26 @@ import com.laborlaw.ragkbdemo.dto.KnowledgeDocumentStatusUpdateDTO;
 import com.laborlaw.ragkbdemo.dto.KnowledgeDocumentUpdateDTO;
 import com.laborlaw.ragkbdemo.entity.KnowledgeDocument;
 import com.laborlaw.ragkbdemo.mapper.KnowledgeDocumentMapper;
+import com.laborlaw.ragkbdemo.support.PublicIdGenerator;
 import com.laborlaw.ragkbdemo.vo.KnowledgeDocumentVO;
 import com.laborlaw.ragkbdemo.vo.PageVO;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.security.SecureRandom;
 import java.util.List;
 
 @Service
 public class KnowledgeDocumentService {
 
-    private static final String PUBLIC_ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    private static final int PUBLIC_ID_LENGTH = 26;
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     private final KnowledgeDocumentMapper knowledgeDocumentMapper;
+    private final PublicIdGenerator publicIdGenerator;
 
-    public KnowledgeDocumentService(KnowledgeDocumentMapper knowledgeDocumentMapper) {
+    public KnowledgeDocumentService(
+            KnowledgeDocumentMapper knowledgeDocumentMapper,
+            PublicIdGenerator publicIdGenerator
+    ) {
         this.knowledgeDocumentMapper = knowledgeDocumentMapper;
+        this.publicIdGenerator = publicIdGenerator;
     }
 
     /**
@@ -180,22 +181,14 @@ public class KnowledgeDocumentService {
 
     private String generatePublicId() {
         for (int attempt = 0; attempt < 3; attempt++) {
-            String publicId = randomPublicId();
+            String publicId = publicIdGenerator.nextId();
             Long count = knowledgeDocumentMapper.selectCount(new LambdaQueryWrapper<KnowledgeDocument>()
                     .eq(KnowledgeDocument::getPublicId, publicId));
             if (count == 0) {
                 return publicId;
             }
         }
-        return randomPublicId();
-    }
-
-    private String randomPublicId() {
-        StringBuilder builder = new StringBuilder(PUBLIC_ID_LENGTH);
-        for (int i = 0; i < PUBLIC_ID_LENGTH; i++) {
-            builder.append(PUBLIC_ID_ALPHABET.charAt(RANDOM.nextInt(PUBLIC_ID_ALPHABET.length())));
-        }
-        return builder.toString();
+        return publicIdGenerator.nextId();
     }
 
     private String defaultText(String value, String defaultValue) {
