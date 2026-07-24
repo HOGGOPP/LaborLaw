@@ -137,6 +137,22 @@ class ElasticsearchRetrievalCandidateGatewayTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {
+            "ftp://example.test/es",
+            "localhost:9200",
+            "http:///es"
+    })
+    void rejectsInvalidSearchBaseUrisAsConfigurationErrors(String url) {
+        RagAiProperties properties = new RagAiProperties();
+        properties.getElasticsearch().setUrl(url);
+        ElasticsearchRetrievalCandidateGateway gateway =
+                new ElasticsearchRetrievalCandidateGateway(
+                        properties, new ObjectMapper());
+
+        assertDiagnosticCode(gateway, "SEARCH_CONFIGURATION_ERROR");
+    }
+
+    @ParameterizedTest
     @ValueSource(longs = {0, -1})
     void rejectsNonPositiveChunkReferenceIds(long id) throws Exception {
         ElasticsearchRetrievalCandidateGateway gateway = gateway(

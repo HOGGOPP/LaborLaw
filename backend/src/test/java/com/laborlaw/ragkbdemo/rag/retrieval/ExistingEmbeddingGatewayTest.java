@@ -48,4 +48,24 @@ class ExistingEmbeddingGatewayTest {
                 .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
                 .isEqualTo("EMBEDDING_UNAVAILABLE");
     }
+
+    @Test
+    void mapsInvalidEmbeddingEndpointToSafeConfigurationError() {
+        EsIndexService esIndexService = mock(EsIndexService.class);
+        when(esIndexService.embedText("question"))
+                .thenThrow(new IllegalArgumentException(
+                        "ftp://user:secret@example.test/embeddings"));
+        ExistingEmbeddingGateway gateway = new ExistingEmbeddingGateway(esIndexService);
+
+        assertThatThrownBy(() -> gateway.embed("question"))
+                .isInstanceOf(RagRetrievalException.class)
+                .satisfies(ex -> {
+                    RagRetrievalException retrievalException =
+                            (RagRetrievalException) ex;
+                    assertThat(retrievalException.getDiagnosticCode())
+                            .isEqualTo("SEARCH_CONFIGURATION_ERROR");
+                    assertThat(retrievalException.getMessage())
+                            .doesNotContain("ftp://", "user", "secret");
+                });
+    }
 }

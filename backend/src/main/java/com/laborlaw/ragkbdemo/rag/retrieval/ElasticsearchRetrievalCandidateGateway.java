@@ -180,12 +180,24 @@ public class ElasticsearchRetrievalCandidateGateway
         }
         String base = es.getUrl().trim().replaceAll("/+$", "");
         try {
-            return URI.create(base + "/" + EsIndexService.DEFAULT_INDEX_NAME + "/_search");
+            URI uri = URI.create(
+                    base + "/" + EsIndexService.DEFAULT_INDEX_NAME + "/_search");
+            String scheme = uri.getScheme();
+            if (!uri.isAbsolute()
+                    || !("http".equalsIgnoreCase(scheme)
+                    || "https".equalsIgnoreCase(scheme))
+                    || !StringUtils.hasText(uri.getHost())) {
+                throw new RagRetrievalException(
+                        "SEARCH_CONFIGURATION_ERROR",
+                        "search endpoint is not configured correctly");
+            }
+            return uri;
+        } catch (RagRetrievalException ex) {
+            throw ex;
         } catch (IllegalArgumentException ex) {
             throw new RagRetrievalException(
                     "SEARCH_CONFIGURATION_ERROR",
-                    "search endpoint is not configured correctly",
-                    ex);
+                    "search endpoint is not configured correctly");
         }
     }
 

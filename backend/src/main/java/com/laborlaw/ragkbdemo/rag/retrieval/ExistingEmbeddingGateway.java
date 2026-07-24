@@ -30,6 +30,10 @@ public class ExistingEmbeddingGateway implements EmbeddingGateway {
             return List.copyOf(vector.subList(0, expected));
         } catch (RagRetrievalException ex) {
             throw ex;
+        } catch (IllegalArgumentException ex) {
+            throw new RagRetrievalException(
+                    "SEARCH_CONFIGURATION_ERROR",
+                    "embedding service is not configured correctly");
         } catch (EsOperationException | IllegalStateException ex) {
             throw new RagRetrievalException(
                     "EMBEDDING_UNAVAILABLE", "embedding service is unavailable", ex);
