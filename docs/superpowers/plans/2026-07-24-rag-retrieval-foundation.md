@@ -1714,7 +1714,7 @@ from Surefire rather than copying the historical count.
 Run:
 
 ```powershell
-git diff --name-only HEAD~4..HEAD -- frontend
+git diff --name-only 706ca62..HEAD -- frontend
 Set-Location ..\frontend
 npm.cmd test -- --run
 npm.cmd run build
