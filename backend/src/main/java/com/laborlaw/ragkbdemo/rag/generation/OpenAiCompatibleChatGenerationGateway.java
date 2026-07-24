@@ -98,9 +98,9 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
             Thread.currentThread().interrupt();
             throw new ChatGenerationException(
                     TIMEOUT_ERROR, "chat request was interrupted", ex);
-        } catch (Exception ex) {
+        } catch (Exception ignored) {
             throw new ChatGenerationException(
-                    PROTOCOL_ERROR, "chat response is incompatible", ex);
+                    PROTOCOL_ERROR, "chat response is incompatible");
         }
     }
 
@@ -170,9 +170,9 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
                     usage.path("completion_tokens").asInt(0));
         } catch (ChatGenerationException ex) {
             throw ex;
-        } catch (Exception ex) {
+        } catch (Exception ignored) {
             throw new ChatGenerationException(
-                    PROTOCOL_ERROR, "chat response is incompatible", ex);
+                    PROTOCOL_ERROR, "chat response is incompatible");
         }
     }
 

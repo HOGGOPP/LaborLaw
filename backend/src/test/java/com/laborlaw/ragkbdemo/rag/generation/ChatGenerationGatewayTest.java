@@ -9,6 +9,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ChatGenerationGatewayTest {
 
@@ -184,6 +187,56 @@ class ChatGenerationGatewayTest {
     }
 
     @Test
+    void generateSanitizesMalformedRequestSchemaFailureCauseChain() {
+        String schemaSecret = "SCHEMA_SECRET_8472";
+        String promptSecret = "PROMPT_SECRET_8472";
+        String questionSecret = "QUESTION_SECRET_8472";
+        String apiKeySecret = "API_KEY_SECRET_8472";
+        ChatGenerationGateway gateway = gateway(properties(
+                "http://127.0.0.1:1/v1", "chat-model", apiKeySecret));
+        ChatGenerationRequest request = request(
+                promptSecret,
+                questionSecret,
+                List.of("context"),
+                "{\"marker\":\"" + schemaSecret,
+                "req-sensitive-schema");
+
+        ChatGenerationException exception = assertThrows(
+                ChatGenerationException.class,
+                () -> gateway.generate(request));
+
+        assertThat(exception.getDiagnosticCode()).isEqualTo("CHAT_PROTOCOL_ERROR");
+        assertThat(exception).hasMessage("chat response is incompatible");
+        assertThat(exception.getCause()).isNull();
+        assertNoSensitiveFailureEvidence(
+                exception, schemaSecret, promptSecret, questionSecret, apiKeySecret);
+    }
+
+    @Test
+    void generateSanitizesMalformedProviderJsonFailureCauseChain() throws Exception {
+        String providerSecret = "PROVIDER_BODY_SECRET_9361";
+        String promptSecret = "PROMPT_SECRET_9361";
+        String questionSecret = "QUESTION_SECRET_9361";
+        String apiKeySecret = "API_KEY_SECRET_9361";
+        startServer(200, "{not-json-" + providerSecret);
+        ChatGenerationGateway gateway =
+                gateway(properties(baseUrl(), "chat-model", apiKeySecret));
+        ChatGenerationRequest request = request(
+                promptSecret, questionSecret, List.of("context"),
+                RESPONSE_SCHEMA, "req-sensitive-provider");
+
+        ChatGenerationException exception = assertThrows(
+                ChatGenerationException.class,
+                () -> gateway.generate(request));
+
+        assertThat(exception.getDiagnosticCode()).isEqualTo("CHAT_PROTOCOL_ERROR");
+        assertThat(exception).hasMessage("chat response is incompatible");
+        assertThat(exception.getCause()).isNull();
+        assertNoSensitiveFailureEvidence(
+                exception, providerSecret, promptSecret, questionSecret, apiKeySecret);
+    }
+
+    @Test
     void generateMapsTimeoutAndInterruptionToTimeoutAndRestoresInterrupt() throws Exception {
         startServer(exchange -> {
             try {
@@ -263,10 +316,30 @@ class ChatGenerationGatewayTest {
                 .isInstanceOfSatisfying(ChatGenerationException.class, exception -> {
                     assertThat(exception.getDiagnosticCode()).isEqualTo(code);
                     assertThat(exception).hasMessage(message);
-                    for (String value : sensitiveValues) {
-                        assertThat(exception.getMessage()).doesNotContain(value);
-                    }
+                    assertNoSensitiveFailureEvidence(exception, sensitiveValues);
                 });
+    }
+
+    private void assertNoSensitiveFailureEvidence(
+            Throwable exception,
+            String... sensitiveValues
+    ) {
+        StringBuilder causeChain = new StringBuilder();
+        Throwable current = exception;
+        while (current != null) {
+            causeChain.append(current.getClass().getName())
+                    .append(':')
+                    .append(current.getMessage())
+                    .append('\n');
+            current = current.getCause();
+        }
+        StringWriter stackTrace = new StringWriter();
+        exception.printStackTrace(new PrintWriter(stackTrace));
+        String failureEvidence = causeChain + stackTrace.toString();
+
+        for (String value : sensitiveValues) {
+            assertThat(failureEvidence).doesNotContain(value);
+        }
     }
 
     private ChatGenerationRequest validRequest() {
