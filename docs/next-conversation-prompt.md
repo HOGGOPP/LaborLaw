@@ -101,8 +101,8 @@ git log -5 --oneline --decorate
 - 完整后端测试：103 项通过，0 失败、0 错误、0 跳过。
 - 后端 `mvn package -DskipTests` 成功。
 - 固定基线前端差异检查 `git diff --name-only 706ca62..HEAD -- frontend` 无输出；本轮未改变前端。
-- 前端 Vitest：2 个测试文件、6 项测试通过，0 失败；这是本地新鲜实际计数。
-- 前端 `npm.cmd run build` 成功（Vite 转换 1,644 个模块）；构建仍提示第三方 `@vueuse/core` PURE 注释和单个压缩后 chunk 大于 500 kB，未阻断构建。
+- 前端 Vitest：5 个测试文件、22 项测试通过，0 失败；这是在本仓库 `frontend` 目录运行得到的本地新鲜实际计数。
+- 前端 `npm.cmd run build` 成功（Vite 转换 1,652 个模块）；构建仍提示第三方 `@vueuse/core` PURE 注释，未阻断构建。
 - `git diff --check` 未报告空白错误（仅提示预先存在的数据库设计文档 LF/CRLF 工作区警告）。
 
 这些测试覆盖本地实现边界、Mock 和本地 HTTP server 场景；并不证明真实 MySQL、Elasticsearch、Embedding 或 Chat 服务连通性。现有 legacy Elasticsearch 文档尚不含可信的 `chunk_ref_id` 和 `document_version_id`，因此检索适配器会拒绝这类无法建立可靠引用链的旧文档。
