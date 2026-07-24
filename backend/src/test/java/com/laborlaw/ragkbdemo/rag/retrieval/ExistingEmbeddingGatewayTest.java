@@ -1,0 +1,51 @@
+package com.laborlaw.ragkbdemo.rag.retrieval;
+
+import com.laborlaw.ragkbdemo.exception.EsOperationException;
+import com.laborlaw.ragkbdemo.service.EsIndexService;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class ExistingEmbeddingGatewayTest {
+
+    @Test
+    void truncatesLongVectorsToIndexDimension() {
+        EsIndexService esIndexService = mock(EsIndexService.class);
+        when(esIndexService.contentVectorDimension()).thenReturn(2);
+        when(esIndexService.embedText("工资问题")).thenReturn(List.of(0.1, 0.2, 0.3));
+        ExistingEmbeddingGateway gateway = new ExistingEmbeddingGateway(esIndexService);
+
+        assertThat(gateway.embed("工资问题")).containsExactly(0.1, 0.2);
+    }
+
+    @Test
+    void rejectsVectorsShorterThanIndexDimension() {
+        EsIndexService esIndexService = mock(EsIndexService.class);
+        when(esIndexService.contentVectorDimension()).thenReturn(3);
+        when(esIndexService.embedText("工资问题")).thenReturn(List.of(0.1, 0.2));
+        ExistingEmbeddingGateway gateway = new ExistingEmbeddingGateway(esIndexService);
+
+        assertThatThrownBy(() -> gateway.embed("工资问题"))
+                .isInstanceOf(RagRetrievalException.class)
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("EMBEDDING_DIMENSION_MISMATCH");
+    }
+
+    @Test
+    void mapsRuntimeOutageToSafeCode() {
+        EsIndexService esIndexService = mock(EsIndexService.class);
+        when(esIndexService.embedText("工资问题"))
+                .thenThrow(new EsOperationException(503, "upstream response omitted"));
+        ExistingEmbeddingGateway gateway = new ExistingEmbeddingGateway(esIndexService);
+
+        assertThatThrownBy(() -> gateway.embed("工资问题"))
+                .isInstanceOf(RagRetrievalException.class)
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("EMBEDDING_UNAVAILABLE");
+    }
+}
