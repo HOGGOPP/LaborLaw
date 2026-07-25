@@ -54,6 +54,9 @@ class FlywayMigrationContractTest {
                 .contains("WHERE `public_id` IS NULL")
                 .contains("MODIFY COLUMN `public_id` CHAR(26) NOT NULL")
                 .contains("UNIQUE KEY `uk_qa_answer_public_id` (`public_id`)");
+
+        assertThat(v5.indexOf("MODIFY COLUMN `public_id` CHAR(26) NOT NULL"))
+                .isGreaterThan(v5.indexOf("UPDATE `qa_answer`"));
     }
 
     @Test
@@ -67,11 +70,14 @@ class FlywayMigrationContractTest {
                 .contains("SELECT `id` FROM `ai_prompt`")
                 .contains("WHERE `prompt_code` = 'LABOR_LAW_QA'")
                 .contains("INSERT INTO `ai_prompt_version`")
-                .containsPattern("(?s)VALUES\\s*\\(\\s*@prompt_id,")
+                .containsPattern("(?s)INSERT\\s+INTO\\s+`ai_prompt_version`\\s*\\([^)]*\\)\\s*VALUES\\s*\\(\\s*@prompt_id\\s*,\\s*'v1\\.1'\\s*,.*?,\\s*'ACTIVE'\\s*\\)")
                 .contains("UPDATE `ai_prompt` AS p")
                 .contains("ON pv.`prompt_id` = p.`id` AND pv.`version_no` = 'v1.1'")
                 .contains("SET p.`current_version_id` = pv.`id`, p.`status` = 'ACTIVE'")
                 .contains("WHERE p.`prompt_code` = 'LABOR_LAW_QA';");
+
+        assertThat(v6.indexOf("UPDATE `ai_prompt` AS p"))
+                .isGreaterThan(v6.indexOf("INSERT INTO `ai_prompt_version`"));
     }
 
     @Test
