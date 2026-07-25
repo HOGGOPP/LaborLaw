@@ -6,12 +6,16 @@ import com.laborlaw.ragkbdemo.domain.qa.AiGenerationRunStatus;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
 import com.laborlaw.ragkbdemo.domain.qa.QaSessionStatus;
 import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
+import com.laborlaw.ragkbdemo.entity.AiPrompt;
+import com.laborlaw.ragkbdemo.entity.AiPromptVersion;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
 import com.laborlaw.ragkbdemo.entity.QaAnswerCitation;
 import com.laborlaw.ragkbdemo.entity.QaAnswerClaim;
 import com.laborlaw.ragkbdemo.entity.QaMessage;
 import com.laborlaw.ragkbdemo.entity.QaSession;
 import com.laborlaw.ragkbdemo.mapper.AiGenerationRunMapper;
+import com.laborlaw.ragkbdemo.mapper.AiPromptMapper;
+import com.laborlaw.ragkbdemo.mapper.AiPromptVersionMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerClaimMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerCitationMapper;
@@ -37,6 +41,8 @@ class QaPersistenceMappingContractTest {
         assertMapping(QaAnswerClaim.class, "qa_answer_claim", QaAnswerClaimMapper.class);
         assertMapping(QaAnswerCitation.class, "qa_answer_citation", QaAnswerCitationMapper.class);
         assertMapping(AiGenerationRun.class, "ai_generation_run", AiGenerationRunMapper.class);
+        assertMapping(AiPrompt.class, "ai_prompt", AiPromptMapper.class);
+        assertMapping(AiPromptVersion.class, "ai_prompt_version", AiPromptVersionMapper.class);
     }
 
     @Test
@@ -45,6 +51,7 @@ class QaPersistenceMappingContractTest {
                 Map.entry("id", Long.class),
                 Map.entry("publicId", String.class),
                 Map.entry("accountId", Long.class),
+                Map.entry("accessTokenHash", String.class),
                 Map.entry("title", String.class),
                 Map.entry("sourceChannel", String.class),
                 Map.entry("status", String.class),
@@ -85,6 +92,7 @@ class QaPersistenceMappingContractTest {
                 Map.entry("errorMessage", String.class)
         ));
         assertThat(fieldType(QaAnswer.class, "citationCoverage")).isEqualTo(BigDecimal.class);
+        assertFields(QaAnswer.class, Map.of("publicId", String.class));
     }
 
     @Test

@@ -14,6 +14,7 @@ public class QaSession {
     private Long id;
     private String publicId;
     private Long accountId;
+    private String accessTokenHash;
     private String title;
     private String sourceChannel;
     private String status;

@@ -34,8 +34,35 @@ class FlywayMigrationContractTest {
                 "V1__knowledge_and_legacy_index_schema.sql",
                 "V2__qa_and_ai_schema.sql",
                 "V3__cross_domain_constraints_and_seed.sql",
-                "V4__legacy_knowledge_ingestion_bridge.sql"
+                "V4__legacy_knowledge_ingestion_bridge.sql",
+                "V5__qa_public_ids_and_session_access.sql",
+                "V6__activate_structured_qa_prompt.sql"
         );
+    }
+
+    @Test
+    void v5AddsQaPublicIdentifiersAndSessionAccessHashes() throws IOException {
+        String v5 = Files.readString(
+                MIGRATIONS.resolve("V5__qa_public_ids_and_session_access.sql"),
+                StandardCharsets.UTF_8);
+
+        assertThat(v5)
+                .contains("ADD COLUMN `access_token_hash` CHAR(64) NULL")
+                .contains("ADD COLUMN `public_id` CHAR(26) NULL")
+                .contains("UNIQUE KEY `uk_qa_answer_public_id` (`public_id`)");
+    }
+
+    @Test
+    void v6ActivatesStructuredQaPrompt() throws IOException {
+        String v6 = Files.readString(
+                MIGRATIONS.resolve("V6__activate_structured_qa_prompt.sql"),
+                StandardCharsets.UTF_8);
+
+        assertThat(v6)
+                .contains("'LABOR_LAW_QA'")
+                .contains("'v1.1'")
+                .contains("'ACTIVE'")
+                .contains("UPDATE `ai_prompt`");
     }
 
     @Test

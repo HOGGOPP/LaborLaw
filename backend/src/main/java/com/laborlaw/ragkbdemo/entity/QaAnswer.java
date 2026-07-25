@@ -14,6 +14,7 @@ public class QaAnswer {
 
     @TableId(value = "id", type = IdType.AUTO)
     private Long id;
+    private String publicId;
 
     private Long messageId;
     private Long questionMessageId;
