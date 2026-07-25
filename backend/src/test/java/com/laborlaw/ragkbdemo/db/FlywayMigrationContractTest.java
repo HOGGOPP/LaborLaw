@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,6 +18,28 @@ class FlywayMigrationContractTest {
             Path.of("src/main/resources/db/migration");
     private static final Pattern DESTRUCTIVE_SQL = Pattern.compile(
             "(?im)^\\s*(DROP\\s+(DATABASE|TABLE)|TRUNCATE\\s+TABLE|DELETE\\s+FROM)\\b"
+    );
+    private static final Pattern QA_ANSWER_PUBLIC_ID_BACKFILL = Pattern.compile(
+            "(?is)UPDATE\\s+`qa_answer`\\s+SET\\s+`public_id`\\s*=\\s*UPPER\\s*\\(\\s*"
+                    + "SUBSTRING\\s*\\(\\s*REPLACE\\s*\\(\\s*UUID\\s*\\(\\s*\\)\\s*,\\s*'-'\\s*,\\s*''\\s*\\)"
+                    + "\\s*,\\s*1\\s*,\\s*26\\s*\\)\\s*\\)\\s*WHERE\\s+`public_id`\\s+IS\\s+NULL\\s*;"
+    );
+    private static final Pattern QA_PROMPT_ID_LOOKUP = Pattern.compile(
+            "(?is)SET\\s+@prompt_id\\s*=\\s*\\(\\s*SELECT\\s+`id`\\s+FROM\\s+`ai_prompt`\\s+"
+                    + "WHERE\\s+`prompt_code`\\s*=\\s*'LABOR_LAW_QA'\\s*\\)\\s*;"
+    );
+    private static final Pattern QA_PROMPT_VERSION_INSERT = Pattern.compile(
+            "(?is)INSERT\\s+INTO\\s+`ai_prompt_version`\\s*\\(\\s*`prompt_id`\\s*,\\s*`version_no`\\s*,\\s*"
+                    + "`template_text`\\s*,\\s*`variables_schema`\\s*,\\s*`model_parameters`\\s*,\\s*"
+                    + "`content_sha256`\\s*,\\s*`status`\\s*\\)\\s*VALUES\\s*\\(\\s*@prompt_id\\s*,\\s*'v1\\.1'\\s*,\\s*"
+                    + "@template\\s*,\\s*'(?:''|[^';])*'\\s*,\\s*'(?:''|[^';])*'\\s*,\\s*"
+                    + "SHA2\\s*\\(\\s*@template\\s*,\\s*256\\s*\\)\\s*,\\s*'ACTIVE'\\s*\\)\\s*;"
+    );
+    private static final Pattern QA_PROMPT_ACTIVATION = Pattern.compile(
+            "(?is)UPDATE\\s+`ai_prompt`\\s+AS\\s+p\\s+JOIN\\s+`ai_prompt_version`\\s+AS\\s+pv\\s+ON\\s+"
+                    + "pv\\.`prompt_id`\\s*=\\s*p\\.`id`\\s+AND\\s+pv\\.`version_no`\\s*=\\s*'v1\\.1'\\s+"
+                    + "SET\\s+p\\.`current_version_id`\\s*=\\s*pv\\.`id`\\s*,\\s*p\\.`status`\\s*=\\s*'ACTIVE'\\s+"
+                    + "WHERE\\s+p\\.`prompt_code`\\s*=\\s*'LABOR_LAW_QA'\\s*;"
     );
 
     @Test
@@ -49,14 +72,13 @@ class FlywayMigrationContractTest {
         assertThat(v5)
                 .contains("ADD COLUMN `access_token_hash` CHAR(64) NULL")
                 .contains("ADD COLUMN `public_id` CHAR(26) NULL")
-                .contains("UPDATE `qa_answer`")
-                .contains("SET `public_id` = UPPER(SUBSTRING(REPLACE(UUID(), '-', ''), 1, 26))")
-                .contains("WHERE `public_id` IS NULL")
                 .contains("MODIFY COLUMN `public_id` CHAR(26) NOT NULL")
                 .contains("UNIQUE KEY `uk_qa_answer_public_id` (`public_id`)");
 
+        Matcher backfill = QA_ANSWER_PUBLIC_ID_BACKFILL.matcher(v5);
+        assertThat(backfill.find()).as("V5 public ID backfill statement").isTrue();
         assertThat(v5.indexOf("MODIFY COLUMN `public_id` CHAR(26) NOT NULL"))
-                .isGreaterThan(v5.indexOf("UPDATE `qa_answer`"));
+                .isGreaterThan(backfill.end());
     }
 
     @Test
@@ -65,19 +87,15 @@ class FlywayMigrationContractTest {
                 MIGRATIONS.resolve("V6__activate_structured_qa_prompt.sql"),
                 StandardCharsets.UTF_8);
 
-        assertThat(v6)
-                .contains("SET @prompt_id = (")
-                .contains("SELECT `id` FROM `ai_prompt`")
-                .contains("WHERE `prompt_code` = 'LABOR_LAW_QA'")
-                .contains("INSERT INTO `ai_prompt_version`")
-                .containsPattern("(?s)INSERT\\s+INTO\\s+`ai_prompt_version`\\s*\\([^)]*\\)\\s*VALUES\\s*\\(\\s*@prompt_id\\s*,\\s*'v1\\.1'\\s*,.*?,\\s*'ACTIVE'\\s*\\)")
-                .contains("UPDATE `ai_prompt` AS p")
-                .contains("ON pv.`prompt_id` = p.`id` AND pv.`version_no` = 'v1.1'")
-                .contains("SET p.`current_version_id` = pv.`id`, p.`status` = 'ACTIVE'")
-                .contains("WHERE p.`prompt_code` = 'LABOR_LAW_QA';");
+        Matcher promptLookup = QA_PROMPT_ID_LOOKUP.matcher(v6);
+        assertThat(promptLookup.find()).as("V6 LABOR_LAW_QA prompt lookup").isTrue();
 
-        assertThat(v6.indexOf("UPDATE `ai_prompt` AS p"))
-                .isGreaterThan(v6.indexOf("INSERT INTO `ai_prompt_version`"));
+        Matcher promptVersionInsert = QA_PROMPT_VERSION_INSERT.matcher(v6);
+        assertThat(promptVersionInsert.find()).as("V6 bound prompt version insert").isTrue();
+
+        Matcher promptActivation = QA_PROMPT_ACTIVATION.matcher(v6);
+        assertThat(promptActivation.find()).as("V6 prompt activation statement").isTrue();
+        assertThat(promptActivation.start()).isGreaterThan(promptVersionInsert.end());
     }
 
     @Test
