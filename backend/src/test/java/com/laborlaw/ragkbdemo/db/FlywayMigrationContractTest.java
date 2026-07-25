@@ -120,18 +120,20 @@ class FlywayMigrationContractTest {
                 MIGRATIONS.resolve("V6__activate_structured_qa_prompt.sql"),
                 StandardCharsets.UTF_8);
 
-        Matcher promptLookup = QA_PROMPT_ID_LOOKUP.matcher(v6);
+        String executableV6 = stripSqlComments(v6);
+
+        Matcher promptLookup = QA_PROMPT_ID_LOOKUP.matcher(executableV6);
         assertThat(promptLookup.find()).as("V6 LABOR_LAW_QA prompt lookup").isTrue();
 
-        Matcher templateAssignment = QA_PROMPT_TEMPLATE_ASSIGNMENT.matcher(v6);
+        Matcher templateAssignment = QA_PROMPT_TEMPLATE_ASSIGNMENT.matcher(executableV6);
         assertThat(templateAssignment.find()).as("V6 exact structured template assignment").isTrue();
         assertThat(templateAssignment.start()).isGreaterThan(promptLookup.end());
 
-        Matcher promptVersionInsert = QA_PROMPT_VERSION_INSERT.matcher(v6);
+        Matcher promptVersionInsert = QA_PROMPT_VERSION_INSERT.matcher(executableV6);
         assertThat(promptVersionInsert.find()).as("V6 exact prompt version insert").isTrue();
         assertThat(promptVersionInsert.start()).isGreaterThan(templateAssignment.end());
 
-        Matcher promptActivation = QA_PROMPT_ACTIVATION.matcher(v6);
+        Matcher promptActivation = QA_PROMPT_ACTIVATION.matcher(executableV6);
         assertThat(promptActivation.find()).as("V6 prompt activation statement").isTrue();
         assertThat(promptActivation.start()).isGreaterThan(promptVersionInsert.end());
     }
