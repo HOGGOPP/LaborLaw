@@ -18,7 +18,6 @@ public record QaAskCommand(
         if (!"CN".equalsIgnoreCase(jurisdictionCode)) throw new IllegalArgumentException("jurisdictionCode must be CN");
         jurisdictionCode = "CN";
         if (asOfDate == null) throw new IllegalArgumentException("asOfDate must not be null");
-        sessionToken = QaAskContracts.optional(sessionToken);
     }
 }
 

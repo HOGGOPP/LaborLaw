@@ -1,6 +1,7 @@
 package com.laborlaw.ragkbdemo.domain.qa;
 
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
+import com.laborlaw.ragkbdemo.security.SessionTokenService;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -17,32 +18,49 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class QaAskDomainTest {
     private static final String SESSION_ID = "01K0EXAMPLESESSIONPUBLIC00";
     private static final String ANSWER_ID = "01K0EXAMPLEANSWERPUBLIC000";
+    private static final LocalDate DATE = LocalDate.of(2026, 7, 25);
 
     @Test
-    void normalizesCommandAndRejectsMissingSessionId() {
-        LocalDate date = LocalDate.of(2026, 7, 25);
-        assertThatThrownBy(() -> new QaAskCommand(null, "id", "x", "CN", date, null))
+    void normalizesCommandFieldsButPreservesThePresentedSessionTokenExactly() {
+        assertThatThrownBy(() -> new QaAskCommand(null, "id", "x", "CN", DATE, null))
                 .isInstanceOf(IllegalArgumentException.class);
-        QaAskCommand command = new QaAskCommand("  " + SESSION_ID + "  ", "  request-1  ", "  question  ", " CN ", date, " token ");
+        SessionTokenService tokenService = new SessionTokenService();
+        SessionTokenService.SessionToken issued = tokenService.issue();
+        String wrappedToken = " " + issued.rawToken() + " ";
+
+        QaAskCommand command = new QaAskCommand("  " + SESSION_ID + "  ", "  request-1  ", "  question  ", " CN ", DATE, wrappedToken);
+        QaAskCommand absentToken = new QaAskCommand(SESSION_ID, "request-2", "question", "CN", DATE, null);
+
         assertThat(command.sessionId()).isEqualTo(SESSION_ID);
         assertThat(command.clientRequestId()).isEqualTo("request-1");
         assertThat(command.question()).isEqualTo("question");
         assertThat(command.jurisdictionCode()).isEqualTo("CN");
-        assertThat(command.sessionToken()).isEqualTo("token");
+        assertThat(command.sessionToken()).isEqualTo(wrappedToken);
+        assertThat(tokenService.matches(command.sessionToken(), issued.sha256())).isFalse();
+        assertThat(absentToken.sessionToken()).isNull();
     }
 
     @Test
-    void copiesResultListsAndRequiresPositiveCitationIdentifiers() {
+    void copiesResultListsAndAcceptsOnlySafeDiagnosticEnums() {
         List<String> actionSteps = new ArrayList<>(List.of(" step "));
         QaAskCitation citation = citation(1, 11L, 22L);
         QaAskResult result = new QaAskResult(SESSION_ID, null, ANSWER_ID, QaAnswerStatus.COMPLETED,
                 " conclusion ", actionSteps, List.of(" proof "), List.of(" caution "),
                 " disclaimer ", List.of(citation), false, " ignored ");
+        QaAskResult degraded = new QaAskResult(SESSION_ID, null, ANSWER_ID, QaAnswerStatus.FAILED,
+                null, List.of(), List.of(), List.of(), null, List.of(), true, " chat_timeout ");
         actionSteps.clear();
+
         assertThat(result.conclusionSummary()).isEqualTo("conclusion");
         assertThat(result.actionSteps()).containsExactly("step");
         assertThatThrownBy(() -> result.actionSteps().add("another")).isInstanceOf(UnsupportedOperationException.class);
         assertThat(result.diagnosticCode()).isNull();
+        assertThat(degraded.diagnosticCode()).isEqualTo("CHAT_TIMEOUT");
+        assertThatThrownBy(() -> new QaAskResult(SESSION_ID, null, ANSWER_ID, QaAnswerStatus.FAILED,
+                null, List.of(), List.of(), List.of(), null, List.of(), true,
+                "provider raw response: credentials and body"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("diagnosticCode must be a known QA diagnostic");
         assertThatThrownBy(() -> citation(0, 11L, 22L)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> citation(1, 0L, 22L)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> citation(1, 11L, 0L)).isInstanceOf(IllegalArgumentException.class);
