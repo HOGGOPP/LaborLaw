@@ -92,7 +92,10 @@ private static List<String> executableStatements(String sql) {
             if (quote != 0) {
                 current.append(currentChar);
                 if (currentChar == quote) {
-                    if (quote == '\'' && nextChar == '\'') {
+                    if ((quote == '\'' || quote == '"') && isEscapedByOddBackslashes(sql, index)) {
+                        continue;
+                    }
+                    if (nextChar == quote) {
                         current.append(nextChar);
                         index++;
                     } else {
@@ -124,6 +127,14 @@ private static List<String> executableStatements(String sql) {
             }
         }
         return statements;
+    }
+
+private static boolean isEscapedByOddBackslashes(String sql, int index) {
+        int backslashes = 0;
+        for (int cursor = index - 1; cursor >= 0 && sql.charAt(cursor) == '\\'; cursor--) {
+            backslashes++;
+        }
+        return backslashes % 2 == 1;
     }
 
     private static int statementIndex(List<String> statements, Pattern pattern, String description) {
