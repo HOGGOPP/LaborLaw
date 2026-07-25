@@ -34,6 +34,14 @@ mybatis-plus:
 
 
 rag:
+  qa:
+    top-k: ${RAG_QA_TOP_K:5}
+    min-score: ${RAG_QA_MIN_SCORE:0.55}
+    max-quote-chars: ${RAG_QA_MAX_QUOTE_CHARS:1200}
+    max-context-chars: ${RAG_QA_MAX_CONTEXT_CHARS:6000}
+    session-days: ${RAG_QA_SESSION_DAYS:30}
+    sequence-retries: ${RAG_QA_SEQUENCE_RETRIES:3}
+    stale-after: ${RAG_QA_STALE_AFTER:10m}
   ai:
     elasticsearch:
       url: ${RAG_AI_ELASTICSEARCH_URL:http://localhost:9200}
