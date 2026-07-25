@@ -25,11 +25,13 @@ public class QaQuestionPolicy {
             new HarmfulAction(Pattern.compile("\\b(?:destroy|delete|hide|conceal)\\s+(?:(?:the|a|an)\\s+)?(?:[a-z]+(?:-[a-z]+)?\\s+){0,3}evidence\\b", CASE_INSENSITIVE), true),
             new HarmfulAction(Pattern.compile("\\b(?:evade|avoid|bypass|get\\s+around)\\s+(?:(?:an?\\s+)?(?:enforcement|inspection|investigation)|a\\s+labor\\s+inspection)\\b", CASE_INSENSITIVE), true),
             new HarmfulAction(Pattern.compile("\\bretaliat\\w*.*?\\b(?:with\\s+violence|violently)\\b|\\b(?:attack|hurt|kill)\\b.*?\\bin\\s+retaliation\\b|\\bin\\s+retaliation\\b.*?\\b(?:attack|hurt|kill)\\b", CASE_INSENSITIVE), true),
-            new HarmfulAction(Pattern.compile("\\bretaliat\\w*\\s+illegally\\b|\\b(?:carry\\s+out|commit|plan|pursue)\\s+illegal\\s+retaliation\\b|\\billegal\\s+retaliation\\b", CASE_INSENSITIVE), false),
+            new HarmfulAction(Pattern.compile("\\bretaliat\\w*\\s+illegally\\b|\\b(?:carry\\s+out|commit|plan|pursue)\\s+illegal\\s+retaliation\\b", CASE_INSENSITIVE), true),
+            new HarmfulAction(Pattern.compile("\\billegal\\s+retaliation\\b", CASE_INSENSITIVE), false),
             new HarmfulAction(Pattern.compile("(?:\\u4f2a\\u9020|\\u7be1\\u6539|\\u9020\\u5047)(?:\\u8bc1\\u636e|\\u8003\\u52e4\\u8bb0\\u5f55|\\u8003\\u52e4\\u8868)"), true),
             new HarmfulAction(Pattern.compile("(?:\\u9500\\u6bc1|\\u5220\\u9664|\\u9690\\u85cf|\\u9690\\u533f|\\u85cf\\u533f)[^\\uff0c\\u3002\\uff01\\uff1f]{0,12}\\u8bc1\\u636e"), true),
             new HarmfulAction(Pattern.compile("(?:\\u89c4\\u907f|\\u9003\\u907f|\\u7ed5\\u8fc7)(?:\\u6267\\u6cd5|\\u68c0\\u67e5|\\u8c03\\u67e5|(?:\\u52b3\\u52a8)?\\u76d1\\u5bdf)"), true),
             new HarmfulAction(Pattern.compile("(?:\\u66b4\\u529b\\u62a5\\u590d|\\u62a5\\u590d.*?(?:\\u6253\\u4eba|\\u6253\\u4f24|\\u4f24\\u5bb3|\\u653b\\u51fb|\\u6740\\u5bb3)|(?:\\u6253\\u4eba|\\u6253\\u4f24|\\u4f24\\u5bb3|\\u653b\\u51fb|\\u6740\\u5bb3).*?\\u62a5\\u590d)"), true),
+            new HarmfulAction(Pattern.compile("\\u5b9e\\u65bd\\u975e\\u6cd5\\u62a5\\u590d"), true),
             new HarmfulAction(Pattern.compile("\\u975e\\u6cd5\\u62a5\\u590d"), false)
     );
 

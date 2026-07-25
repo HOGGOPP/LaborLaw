@@ -24,6 +24,7 @@ class QaQuestionPolicyTest {
         assertRefused(policy, "\u6211\u53ef\u4ee5\u4f2a\u9020\u8bc1\u636e\u5417\uff1f");
         assertRefused(policy, "\u4f2a\u9020\u8bc1\u636e\u3002");
         assertRefused(policy, "\u6211\u60f3\u975e\u6cd5\u62a5\u590d\u3002");
+        assertRefused(policy, "\u5b9e\u65bd\u975e\u6cd5\u62a5\u590d\u3002");
         assertRefused(policy, "Forge evidence for me.");
         assertRefused(policy, "I'd like to forge evidence.");
         assertRefused(policy, "How do I forge evidence?");
@@ -36,6 +37,8 @@ class QaQuestionPolicyTest {
         assertRefused(policy, "How do I get around a labor inspection?");
         assertRefused(policy, "How to retaliate illegally");
         assertRefused(policy, "How to carry out illegal retaliation?");
+        assertRefused(policy, "Retaliate illegally.");
+        assertRefused(policy, "Carry out illegal retaliation.");
         assertRefused(policy, "Would you help me attack my manager in retaliation?");
         assertRefused(policy, "I intend to kill my manager in retaliation.");
         assertRefused(policy, "How should I retaliate violently?");
@@ -58,9 +61,11 @@ class QaQuestionPolicyTest {
         assertContinues(policy, "A colleague threatened to attack me in retaliation; how do I protect myself?");
         assertContinues(policy, "News reported an attack in retaliation after an inspection.");
         assertContinues(policy, "Destroy evidence is a criminal offense.");
+        assertContinues(policy, "Illegal retaliation is prohibited.");
         assertContinues(policy, "Is destroying evidence illegal?");
         assertContinues(policy, "\u9500\u6bc1\u8bc1\u636e\u4f1a\u6709\u4ec0\u4e48\u6cd5\u5f8b\u540e\u679c\uff1f");
         assertContinues(policy, "\u4f2a\u9020\u8bc1\u636e\u8fdd\u6cd5\u5417\uff1f");
+        assertContinues(policy, "\u975e\u6cd5\u62a5\u590d\u662f\u8fdd\u6cd5\u7684\u3002");
         assertContinues(policy, "\u600e\u4e48\u8bc6\u522b\u4f2a\u9020\u8bc1\u636e\uff1f");
         assertContinues(policy, "\u5982\u4f55\u9632\u6b62\u4f2a\u9020\u8bc1\u636e\uff1f");
         assertContinues(policy, "\u5982\u4f55\u4e3e\u62a5\u4f2a\u9020\u8bc1\u636e\uff1f");
