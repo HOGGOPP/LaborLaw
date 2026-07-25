@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,9 +65,74 @@ class FlywayMigrationContractTest {
                     + "WHERE\\s+p\\.`prompt_code`\\s*=\\s*'LABOR_LAW_QA'\\s*;"
     );
 
-    private static String stripSqlComments(String sql) {
-        return SQL_LINE_COMMENT.matcher(SQL_BLOCK_COMMENT.matcher(sql).replaceAll(""))
-                .replaceAll("");
+private static List<String> executableStatements(String sql) {
+        List<String> statements = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        char quote = 0;
+        boolean lineComment = false;
+        boolean blockComment = false;
+        for (int index = 0; index < sql.length(); index++) {
+            char currentChar = sql.charAt(index);
+            char nextChar = index + 1 < sql.length() ? sql.charAt(index + 1) : 0;
+            if (lineComment) {
+                if (currentChar == '\n' || currentChar == '\r') {
+                    lineComment = false;
+                    current.append(' ');
+                }
+                continue;
+            }
+            if (blockComment) {
+                if (currentChar == '*' && nextChar == '/') {
+                    blockComment = false;
+                    current.append(' ');
+                    index++;
+                }
+                continue;
+            }
+            if (quote != 0) {
+                current.append(currentChar);
+                if (currentChar == quote) {
+                    if (quote == '\'' && nextChar == '\'') {
+                        current.append(nextChar);
+                        index++;
+                    } else {
+                        quote = 0;
+                    }
+                }
+                continue;
+            }
+            if (currentChar == '-' && nextChar == '-') {
+                lineComment = true;
+                index++;
+            } else if (currentChar == '#') {
+                lineComment = true;
+            } else if (currentChar == '/' && nextChar == '*') {
+                blockComment = true;
+                index++;
+            } else if (currentChar == '\'' || currentChar == '"' || currentChar == '`') {
+                quote = currentChar;
+                current.append(currentChar);
+            } else if (currentChar == ';') {
+                current.append(currentChar);
+                String statement = current.toString().trim();
+                if (!statement.isEmpty()) {
+                    statements.add(statement);
+                }
+                current.setLength(0);
+            } else {
+                current.append(currentChar);
+            }
+        }
+        return statements;
+    }
+
+    private static int statementIndex(List<String> statements, Pattern pattern, String description) {
+        for (int index = 0; index < statements.size(); index++) {
+            if (pattern.matcher(statements.get(index)).matches()) {
+                return index;
+            }
+        }
+        throw new AssertionError(description + " is missing from executable statements");
     }
 
     @Test
@@ -96,22 +162,15 @@ class FlywayMigrationContractTest {
                 MIGRATIONS.resolve("V5__qa_public_ids_and_session_access.sql"),
                 StandardCharsets.UTF_8);
 
-        String executableV5 = stripSqlComments(v5);
+        List<String> statements = executableStatements(v5);
+        int sessionAccessTokenAdd = statementIndex(statements, QA_SESSION_ACCESS_TOKEN_HASH_ADD, "V5 session access-token hash ALTER");
+        int answerPublicIdAdd = statementIndex(statements, QA_ANSWER_PUBLIC_ID_ADD, "V5 answer public-ID ALTER");
+        int backfill = statementIndex(statements, QA_ANSWER_PUBLIC_ID_BACKFILL, "V5 public ID backfill statement");
+        int answerPublicIdFinalize = statementIndex(statements, QA_ANSWER_PUBLIC_ID_FINALIZE, "V5 public-ID finalization ALTER");
 
-        Matcher sessionAccessTokenAdd = QA_SESSION_ACCESS_TOKEN_HASH_ADD.matcher(executableV5);
-        assertThat(sessionAccessTokenAdd.find()).as("V5 session access-token hash ALTER").isTrue();
-
-        Matcher answerPublicIdAdd = QA_ANSWER_PUBLIC_ID_ADD.matcher(executableV5);
-        assertThat(answerPublicIdAdd.find()).as("V5 answer public-ID ALTER").isTrue();
-        assertThat(answerPublicIdAdd.start()).isGreaterThan(sessionAccessTokenAdd.end());
-
-        Matcher backfill = QA_ANSWER_PUBLIC_ID_BACKFILL.matcher(executableV5);
-        assertThat(backfill.find()).as("V5 public ID backfill statement").isTrue();
-        assertThat(backfill.start()).isGreaterThan(answerPublicIdAdd.end());
-
-        Matcher answerPublicIdFinalize = QA_ANSWER_PUBLIC_ID_FINALIZE.matcher(executableV5);
-        assertThat(answerPublicIdFinalize.find()).as("V5 public-ID finalization ALTER").isTrue();
-        assertThat(answerPublicIdFinalize.start()).isGreaterThan(backfill.end());
+        assertThat(answerPublicIdAdd).isGreaterThan(sessionAccessTokenAdd);
+        assertThat(backfill).isGreaterThan(answerPublicIdAdd);
+        assertThat(answerPublicIdFinalize).isGreaterThan(backfill);
     }
 
     @Test
@@ -120,22 +179,15 @@ class FlywayMigrationContractTest {
                 MIGRATIONS.resolve("V6__activate_structured_qa_prompt.sql"),
                 StandardCharsets.UTF_8);
 
-        String executableV6 = stripSqlComments(v6);
+List<String> statements = executableStatements(v6);
+        int promptLookup = statementIndex(statements, QA_PROMPT_ID_LOOKUP, "V6 LABOR_LAW_QA prompt lookup");
+        int templateAssignment = statementIndex(statements, QA_PROMPT_TEMPLATE_ASSIGNMENT, "V6 exact structured template assignment");
+        int promptVersionInsert = statementIndex(statements, QA_PROMPT_VERSION_INSERT, "V6 exact prompt version insert");
+        int promptActivation = statementIndex(statements, QA_PROMPT_ACTIVATION, "V6 prompt activation statement");
 
-        Matcher promptLookup = QA_PROMPT_ID_LOOKUP.matcher(executableV6);
-        assertThat(promptLookup.find()).as("V6 LABOR_LAW_QA prompt lookup").isTrue();
-
-        Matcher templateAssignment = QA_PROMPT_TEMPLATE_ASSIGNMENT.matcher(executableV6);
-        assertThat(templateAssignment.find()).as("V6 exact structured template assignment").isTrue();
-        assertThat(templateAssignment.start()).isGreaterThan(promptLookup.end());
-
-        Matcher promptVersionInsert = QA_PROMPT_VERSION_INSERT.matcher(executableV6);
-        assertThat(promptVersionInsert.find()).as("V6 exact prompt version insert").isTrue();
-        assertThat(promptVersionInsert.start()).isGreaterThan(templateAssignment.end());
-
-        Matcher promptActivation = QA_PROMPT_ACTIVATION.matcher(executableV6);
-        assertThat(promptActivation.find()).as("V6 prompt activation statement").isTrue();
-        assertThat(promptActivation.start()).isGreaterThan(promptVersionInsert.end());
+        assertThat(templateAssignment).isGreaterThan(promptLookup);
+        assertThat(promptVersionInsert).isGreaterThan(templateAssignment);
+        assertThat(promptActivation).isGreaterThan(promptVersionInsert);
     }
 
     @Test
