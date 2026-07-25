@@ -24,8 +24,11 @@ import com.laborlaw.ragkbdemo.mapper.QaSessionMapper;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 
@@ -42,7 +45,9 @@ class QaPersistenceMappingContractTest {
         assertMapping(QaAnswerCitation.class, "qa_answer_citation", QaAnswerCitationMapper.class);
         assertMapping(AiGenerationRun.class, "ai_generation_run", AiGenerationRunMapper.class);
         assertMapping(AiPrompt.class, "ai_prompt", AiPromptMapper.class);
+        assertMapperEntityType(AiPromptMapper.class, AiPrompt.class);
         assertMapping(AiPromptVersion.class, "ai_prompt_version", AiPromptVersionMapper.class);
+        assertMapperEntityType(AiPromptVersionMapper.class, AiPromptVersion.class);
     }
 
     @Test
@@ -93,6 +98,21 @@ class QaPersistenceMappingContractTest {
         ));
         assertThat(fieldType(QaAnswer.class, "citationCoverage")).isEqualTo(BigDecimal.class);
         assertFields(QaAnswer.class, Map.of("publicId", String.class));
+        assertFields(AiPrompt.class, Map.ofEntries(
+                Map.entry("id", Long.class),
+                Map.entry("promptCode", String.class),
+                Map.entry("status", String.class),
+                Map.entry("currentVersionId", Long.class)
+        ));
+        assertFields(AiPromptVersion.class, Map.ofEntries(
+                Map.entry("id", Long.class),
+                Map.entry("promptId", Long.class),
+                Map.entry("versionNo", String.class),
+                Map.entry("templateText", String.class),
+                Map.entry("variablesSchema", String.class),
+                Map.entry("modelParameters", String.class),
+                Map.entry("status", String.class)
+        ));
     }
 
     @Test
@@ -116,6 +136,18 @@ class QaPersistenceMappingContractTest {
     ) {
         assertThat(entityType.getAnnotation(TableName.class).value()).isEqualTo(tableName);
         assertThat(BaseMapper.class).isAssignableFrom(mapperType);
+    }
+
+    private static void assertMapperEntityType(Class<?> mapperType, Class<?> entityType) {
+        ParameterizedType baseMapperType = Arrays.stream(mapperType.getGenericInterfaces())
+                .filter(ParameterizedType.class::isInstance)
+                .map(ParameterizedType.class::cast)
+                .filter(type -> type.getRawType().equals(BaseMapper.class))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(mapperType.getSimpleName() + " must extend BaseMapper<T>"));
+
+        Type[] typeArguments = baseMapperType.getActualTypeArguments();
+        assertThat(typeArguments).containsExactly(entityType);
     }
 
     private static void assertFields(Class<?> type, Map<String, Class<?>> expected) {

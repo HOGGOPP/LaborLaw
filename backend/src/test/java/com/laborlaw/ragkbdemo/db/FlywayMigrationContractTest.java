@@ -49,6 +49,10 @@ class FlywayMigrationContractTest {
         assertThat(v5)
                 .contains("ADD COLUMN `access_token_hash` CHAR(64) NULL")
                 .contains("ADD COLUMN `public_id` CHAR(26) NULL")
+                .contains("UPDATE `qa_answer`")
+                .contains("SET `public_id` = UPPER(SUBSTRING(REPLACE(UUID(), '-', ''), 1, 26))")
+                .contains("WHERE `public_id` IS NULL")
+                .contains("MODIFY COLUMN `public_id` CHAR(26) NOT NULL")
                 .contains("UNIQUE KEY `uk_qa_answer_public_id` (`public_id`)");
     }
 
@@ -59,10 +63,15 @@ class FlywayMigrationContractTest {
                 StandardCharsets.UTF_8);
 
         assertThat(v6)
-                .contains("'LABOR_LAW_QA'")
-                .contains("'v1.1'")
-                .contains("'ACTIVE'")
-                .contains("UPDATE `ai_prompt`");
+                .contains("SET @prompt_id = (")
+                .contains("SELECT `id` FROM `ai_prompt`")
+                .contains("WHERE `prompt_code` = 'LABOR_LAW_QA'")
+                .contains("INSERT INTO `ai_prompt_version`")
+                .containsPattern("(?s)VALUES\\s*\\(\\s*@prompt_id,")
+                .contains("UPDATE `ai_prompt` AS p")
+                .contains("ON pv.`prompt_id` = p.`id` AND pv.`version_no` = 'v1.1'")
+                .contains("SET p.`current_version_id` = pv.`id`, p.`status` = 'ACTIVE'")
+                .contains("WHERE p.`prompt_code` = 'LABOR_LAW_QA';");
     }
 
     @Test
