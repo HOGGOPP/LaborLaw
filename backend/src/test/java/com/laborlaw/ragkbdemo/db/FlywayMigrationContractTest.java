@@ -19,10 +19,25 @@ class FlywayMigrationContractTest {
     private static final Pattern DESTRUCTIVE_SQL = Pattern.compile(
             "(?im)^\\s*(DROP\\s+(DATABASE|TABLE)|TRUNCATE\\s+TABLE|DELETE\\s+FROM)\\b"
     );
+    private static final Pattern SQL_BLOCK_COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
+    private static final Pattern SQL_LINE_COMMENT = Pattern.compile("(?m)(?:--|#)[^\\r\\n]*$");
+    private static final Pattern QA_SESSION_ACCESS_TOKEN_HASH_ADD = Pattern.compile(
+            "(?is)ALTER\\s+TABLE\\s+`qa_session`\\s+ADD\\s+COLUMN\\s+`access_token_hash`\\s+"
+                    + "CHAR\\s*\\(\\s*64\\s*\\)\\s+NULL\\s+AFTER\\s+`account_id`\\s*;"
+    );
+    private static final Pattern QA_ANSWER_PUBLIC_ID_ADD = Pattern.compile(
+            "(?is)ALTER\\s+TABLE\\s+`qa_answer`\\s+ADD\\s+COLUMN\\s+`public_id`\\s+"
+                    + "CHAR\\s*\\(\\s*26\\s*\\)\\s+NULL\\s+AFTER\\s+`id`\\s*;"
+    );
     private static final Pattern QA_ANSWER_PUBLIC_ID_BACKFILL = Pattern.compile(
             "(?is)UPDATE\\s+`qa_answer`\\s+SET\\s+`public_id`\\s*=\\s*UPPER\\s*\\(\\s*"
                     + "SUBSTRING\\s*\\(\\s*REPLACE\\s*\\(\\s*UUID\\s*\\(\\s*\\)\\s*,\\s*'-'\\s*,\\s*''\\s*\\)"
                     + "\\s*,\\s*1\\s*,\\s*26\\s*\\)\\s*\\)\\s*WHERE\\s+`public_id`\\s+IS\\s+NULL\\s*;"
+    );
+    private static final Pattern QA_ANSWER_PUBLIC_ID_FINALIZE = Pattern.compile(
+            "(?is)ALTER\\s+TABLE\\s+`qa_answer`\\s+MODIFY\\s+COLUMN\\s+`public_id`\\s+"
+                    + "CHAR\\s*\\(\\s*26\\s*\\)\\s+NOT\\s+NULL\\s*,\\s*ADD\\s+UNIQUE\\s+KEY\\s+"
+                    + "`uk_qa_answer_public_id`\\s*\\(\\s*`public_id`\\s*\\)\\s*;"
     );
     private static final String STRUCTURED_QA_TEMPLATE = "你是劳动合同法律信息助手。只能依据用户消息中提供的编号证据回答。证据编号格式为 [1]、[2]。不得编造法规、条款、来源、事实或胜诉承诺。只返回符合指定 JSON Schema 的 JSON。CONCLUSION 和 LEGAL_BASIS 类型的每条 claim 必须填写至少一个 citationNos，且编号必须来自本次证据。依据不足时保持谨慎，不得用常识补足。固定免责声明由应用添加，不要在输出中生成免责声明。";
     private static final Pattern QA_PROMPT_ID_LOOKUP = Pattern.compile(
@@ -48,6 +63,11 @@ class FlywayMigrationContractTest {
                     + "SET\\s+p\\.`current_version_id`\\s*=\\s*pv\\.`id`\\s*,\\s*p\\.`status`\\s*=\\s*'ACTIVE'\\s+"
                     + "WHERE\\s+p\\.`prompt_code`\\s*=\\s*'LABOR_LAW_QA'\\s*;"
     );
+
+    private static String stripSqlComments(String sql) {
+        return SQL_LINE_COMMENT.matcher(SQL_BLOCK_COMMENT.matcher(sql).replaceAll(""))
+                .replaceAll("");
+    }
 
     @Test
     void migrationFilesHaveExpectedOrder() throws IOException {
@@ -76,16 +96,22 @@ class FlywayMigrationContractTest {
                 MIGRATIONS.resolve("V5__qa_public_ids_and_session_access.sql"),
                 StandardCharsets.UTF_8);
 
-        assertThat(v5)
-                .contains("ADD COLUMN `access_token_hash` CHAR(64) NULL")
-                .contains("ADD COLUMN `public_id` CHAR(26) NULL")
-                .contains("MODIFY COLUMN `public_id` CHAR(26) NOT NULL")
-                .contains("UNIQUE KEY `uk_qa_answer_public_id` (`public_id`)");
+        String executableV5 = stripSqlComments(v5);
 
-        Matcher backfill = QA_ANSWER_PUBLIC_ID_BACKFILL.matcher(v5);
+        Matcher sessionAccessTokenAdd = QA_SESSION_ACCESS_TOKEN_HASH_ADD.matcher(executableV5);
+        assertThat(sessionAccessTokenAdd.find()).as("V5 session access-token hash ALTER").isTrue();
+
+        Matcher answerPublicIdAdd = QA_ANSWER_PUBLIC_ID_ADD.matcher(executableV5);
+        assertThat(answerPublicIdAdd.find()).as("V5 answer public-ID ALTER").isTrue();
+        assertThat(answerPublicIdAdd.start()).isGreaterThan(sessionAccessTokenAdd.end());
+
+        Matcher backfill = QA_ANSWER_PUBLIC_ID_BACKFILL.matcher(executableV5);
         assertThat(backfill.find()).as("V5 public ID backfill statement").isTrue();
-        assertThat(v5.indexOf("MODIFY COLUMN `public_id` CHAR(26) NOT NULL"))
-                .isGreaterThan(backfill.end());
+        assertThat(backfill.start()).isGreaterThan(answerPublicIdAdd.end());
+
+        Matcher answerPublicIdFinalize = QA_ANSWER_PUBLIC_ID_FINALIZE.matcher(executableV5);
+        assertThat(answerPublicIdFinalize.find()).as("V5 public-ID finalization ALTER").isTrue();
+        assertThat(answerPublicIdFinalize.start()).isGreaterThan(backfill.end());
     }
 
     @Test
