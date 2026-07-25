@@ -24,15 +24,22 @@ class FlywayMigrationContractTest {
                     + "SUBSTRING\\s*\\(\\s*REPLACE\\s*\\(\\s*UUID\\s*\\(\\s*\\)\\s*,\\s*'-'\\s*,\\s*''\\s*\\)"
                     + "\\s*,\\s*1\\s*,\\s*26\\s*\\)\\s*\\)\\s*WHERE\\s+`public_id`\\s+IS\\s+NULL\\s*;"
     );
+    private static final String STRUCTURED_QA_TEMPLATE = "你是劳动合同法律信息助手。只能依据用户消息中提供的编号证据回答。证据编号格式为 [1]、[2]。不得编造法规、条款、来源、事实或胜诉承诺。只返回符合指定 JSON Schema 的 JSON。CONCLUSION 和 LEGAL_BASIS 类型的每条 claim 必须填写至少一个 citationNos，且编号必须来自本次证据。依据不足时保持谨慎，不得用常识补足。固定免责声明由应用添加，不要在输出中生成免责声明。";
     private static final Pattern QA_PROMPT_ID_LOOKUP = Pattern.compile(
             "(?is)SET\\s+@prompt_id\\s*=\\s*\\(\\s*SELECT\\s+`id`\\s+FROM\\s+`ai_prompt`\\s+"
                     + "WHERE\\s+`prompt_code`\\s*=\\s*'LABOR_LAW_QA'\\s*\\)\\s*;"
+    );
+    private static final Pattern QA_PROMPT_TEMPLATE_ASSIGNMENT = Pattern.compile(
+            "(?is)SET\\s+@template\\s*=\\s*'" + Pattern.quote(STRUCTURED_QA_TEMPLATE) + "'\\s*;"
     );
     private static final Pattern QA_PROMPT_VERSION_INSERT = Pattern.compile(
             "(?is)INSERT\\s+INTO\\s+`ai_prompt_version`\\s*\\(\\s*`prompt_id`\\s*,\\s*`version_no`\\s*,\\s*"
                     + "`template_text`\\s*,\\s*`variables_schema`\\s*,\\s*`model_parameters`\\s*,\\s*"
                     + "`content_sha256`\\s*,\\s*`status`\\s*\\)\\s*VALUES\\s*\\(\\s*@prompt_id\\s*,\\s*'v1\\.1'\\s*,\\s*"
-                    + "@template\\s*,\\s*'(?:''|[^';])*'\\s*,\\s*'(?:''|[^';])*'\\s*,\\s*"
+                    + "@template\\s*,\\s*'\\s*\\{\\s*\"question\"\\s*:\\s*\\{\\s*\"type\"\\s*:\\s*\"string\"\\s*\\}\\s*,\\s*"
+                    + "\"context\"\\s*:\\s*\\{\\s*\"type\"\\s*:\\s*\"array\"\\s*,\\s*\"items\"\\s*:\\s*"
+                    + "\\{\\s*\"type\"\\s*:\\s*\"string\"\\s*\\}\\s*\\}\\s*\\}\\s*'\\s*,\\s*"
+                    + "'\\s*\\{\\s*\"temperature\"\\s*:\\s*0\\.1\\s*,\\s*\"max_tokens\"\\s*:\\s*2000\\s*\\}\\s*'\\s*,\\s*"
                     + "SHA2\\s*\\(\\s*@template\\s*,\\s*256\\s*\\)\\s*,\\s*'ACTIVE'\\s*\\)\\s*;"
     );
     private static final Pattern QA_PROMPT_ACTIVATION = Pattern.compile(
@@ -90,8 +97,13 @@ class FlywayMigrationContractTest {
         Matcher promptLookup = QA_PROMPT_ID_LOOKUP.matcher(v6);
         assertThat(promptLookup.find()).as("V6 LABOR_LAW_QA prompt lookup").isTrue();
 
+        Matcher templateAssignment = QA_PROMPT_TEMPLATE_ASSIGNMENT.matcher(v6);
+        assertThat(templateAssignment.find()).as("V6 exact structured template assignment").isTrue();
+        assertThat(templateAssignment.start()).isGreaterThan(promptLookup.end());
+
         Matcher promptVersionInsert = QA_PROMPT_VERSION_INSERT.matcher(v6);
-        assertThat(promptVersionInsert.find()).as("V6 bound prompt version insert").isTrue();
+        assertThat(promptVersionInsert.find()).as("V6 exact prompt version insert").isTrue();
+        assertThat(promptVersionInsert.start()).isGreaterThan(templateAssignment.end());
 
         Matcher promptActivation = QA_PROMPT_ACTIVATION.matcher(v6);
         assertThat(promptActivation.find()).as("V6 prompt activation statement").isTrue();
