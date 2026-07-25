@@ -1,9 +1,56 @@
+server:
+  port: 8080
+
 spring:
   application:
     name: legal-contract-assistant
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      mode: never
+  flyway:
+    enabled: ${FLYWAY_ENABLED:true}
+    locations: classpath:db/migration
+    validate-on-migrate: true
+    clean-disabled: true
+    baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:false}
+    out-of-order: false
   ai:
     openai:
-      api-key: ${OPENAI_API_KEY:bootstrap-placeholder}
+      api-key: ${OPENAI_API_KEY:}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      embedding:
+        options:
+          model: ${OPENAI_EMBEDDING_MODEL:Qwen/Qwen3-Embedding-4B}
 
-server:
-  port: 8080
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+
+
+rag:
+  ai:
+    elasticsearch:
+      url: ${RAG_AI_ELASTICSEARCH_URL:http://localhost:9200}
+      username: ${RAG_AI_ELASTICSEARCH_USERNAME:}
+      password: ${RAG_AI_ELASTICSEARCH_PASSWORD:}
+      knowledge-index: ${RAG_AI_KNOWLEDGE_INDEX:legal_knowledge_index_v1}
+    embedding:
+      base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://localhost:11434/v1}
+      api-key: ${RAG_AI_EMBEDDING_API_KEY:}
+      model: ${RAG_AI_EMBEDDING_MODEL:qwen3-embedding:4b}
+      dimension: ${RAG_AI_EMBEDDING_DIMENSION:2560}
+    chat:
+      base-url: ${RAG_AI_CHAT_BASE_URL:http://localhost:11434/v1}
+      api-key: ${RAG_AI_CHAT_API_KEY:}
+      model: ${RAG_AI_CHAT_MODEL:qwen2.5:7b}
+
+app:
+  admin:
+    accounts: ${ADMIN_ACCOUNTS:}
+    token: ${ADMIN_API_TOKEN:}

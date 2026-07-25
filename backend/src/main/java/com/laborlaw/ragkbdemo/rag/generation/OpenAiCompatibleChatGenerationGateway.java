@@ -1,0 +1,205 @@
+package com.laborlaw.ragkbdemo.rag.generation;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.laborlaw.ragkbdemo.config.RagAiProperties;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Locale;
+
+@Component
+public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGateway {
+
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(3);
+    private static final String CONFIGURATION_ERROR = "CHAT_CONFIGURATION_ERROR";
+    private static final String TIMEOUT_ERROR = "CHAT_TIMEOUT";
+    private static final String HTTP_ERROR = "CHAT_HTTP_ERROR";
+    private static final String EMPTY_RESPONSE_ERROR = "CHAT_EMPTY_RESPONSE";
+    private static final String PROTOCOL_ERROR = "CHAT_PROTOCOL_ERROR";
+
+    private final RagAiProperties properties;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+    private final Duration timeout;
+
+    @Autowired
+    public OpenAiCompatibleChatGenerationGateway(
+            RagAiProperties properties,
+            ObjectMapper objectMapper
+    ) {
+        this(
+                properties,
+                objectMapper,
+                HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofSeconds(15))
+                        .build(),
+                DEFAULT_TIMEOUT);
+    }
+
+    OpenAiCompatibleChatGenerationGateway(
+            RagAiProperties properties,
+            ObjectMapper objectMapper,
+            HttpClient httpClient,
+            Duration timeout
+    ) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+        this.httpClient = httpClient;
+        this.timeout = timeout;
+    }
+
+    @Override
+    public ChatGenerationResponse generate(ChatGenerationRequest request) {
+        RagAiProperties.ModelEndpoint chat = properties.getChat();
+        if (chat == null
+                || !StringUtils.hasText(chat.getBaseUrl())
+                || !StringUtils.hasText(chat.getModel())) {
+            throw new ChatGenerationException(
+                    CONFIGURATION_ERROR, "chat endpoint is not configured");
+        }
+
+        URI endpoint = endpoint(chat.getBaseUrl());
+        try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
+                    .timeout(timeout)
+                    .header("Content-Type", "application/json")
+                    .header("X-Request-Id", request.requestId())
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            buildBody(chat, request), StandardCharsets.UTF_8));
+            if (StringUtils.hasText(chat.getApiKey())) {
+                builder.header("Authorization", "Bearer " + chat.getApiKey().trim());
+            }
+
+            HttpResponse<String> response = httpClient.send(
+                    builder.build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new ChatGenerationException(
+                        HTTP_ERROR, "chat service returned a non-success status");
+            }
+            return parse(response.body());
+        } catch (ChatGenerationException ex) {
+            throw ex;
+        } catch (HttpTimeoutException ex) {
+            throw new ChatGenerationException(
+                    TIMEOUT_ERROR, "chat service timed out", ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new ChatGenerationException(
+                    TIMEOUT_ERROR, "chat request was interrupted", ex);
+        } catch (Exception ignored) {
+            throw new ChatGenerationException(
+                    PROTOCOL_ERROR, "chat response is incompatible");
+        }
+    }
+
+    private String buildBody(
+            RagAiProperties.ModelEndpoint chat,
+            ChatGenerationRequest request
+    ) throws Exception {
+        ObjectNode root = objectMapper.createObjectNode();
+        root.put("model", chat.getModel().trim());
+        root.put("stream", false);
+
+        ArrayNode messages = root.putArray("messages");
+        messages.addObject()
+                .put("role", "system")
+                .put("content", request.systemPrompt());
+        messages.addObject()
+                .put("role", "user")
+                .put("content", String.join("\n\n", request.contextBlocks())
+                        + "\n\n用户问题：\n"
+                        + request.question());
+
+        ObjectNode responseFormat = root.putObject("response_format");
+        responseFormat.put("type", "json_schema");
+        ObjectNode jsonSchema = responseFormat.putObject("json_schema");
+        jsonSchema.put("name", "legal_answer");
+        jsonSchema.put("strict", true);
+        jsonSchema.set("schema", objectMapper.readTree(request.responseSchema()));
+        return objectMapper.writeValueAsString(root);
+    }
+
+    private ChatGenerationResponse parse(String body) {
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root == null || !root.isObject()) {
+                throw protocolError();
+            }
+
+            JsonNode choices = root.get("choices");
+            if (choices == null || !choices.isArray()) {
+                throw protocolError();
+            }
+            if (choices.isEmpty()) {
+                throw new ChatGenerationException(
+                        EMPTY_RESPONSE_ERROR, "chat response did not contain a choice");
+            }
+
+            JsonNode firstChoice = choices.get(0);
+            if (firstChoice == null || !firstChoice.isObject()) {
+                throw protocolError();
+            }
+            JsonNode contentNode = firstChoice.path("message").get("content");
+            if (contentNode == null || !contentNode.isTextual()) {
+                throw protocolError();
+            }
+            String content = contentNode.asText();
+            if (content.isBlank()) {
+                throw new ChatGenerationException(
+                        EMPTY_RESPONSE_ERROR, "chat response content was empty");
+            }
+
+            JsonNode usage = root.path("usage");
+            return new ChatGenerationResponse(
+                    content,
+                    root.path("model").asText(""),
+                    firstChoice.path("finish_reason").asText(""),
+                    usage.path("prompt_tokens").asInt(0),
+                    usage.path("completion_tokens").asInt(0));
+        } catch (ChatGenerationException ex) {
+            throw ex;
+        } catch (Exception ignored) {
+            throw new ChatGenerationException(
+                    PROTOCOL_ERROR, "chat response is incompatible");
+        }
+    }
+
+    private URI endpoint(String configuredBaseUrl) {
+        try {
+            String baseUrl = configuredBaseUrl.trim().replaceAll("/+$", "");
+            URI base = URI.create(baseUrl);
+            String scheme = base.getScheme();
+            if (!base.isAbsolute()
+                    || scheme == null
+                    || (!"http".equals(scheme.toLowerCase(Locale.ROOT))
+                    && !"https".equals(scheme.toLowerCase(Locale.ROOT)))
+                    || !StringUtils.hasText(base.getHost())
+                    || base.getUserInfo() != null
+                    || base.getRawQuery() != null
+                    || base.getRawFragment() != null) {
+                throw new IllegalArgumentException("invalid endpoint");
+            }
+            return URI.create(baseUrl + "/chat/completions");
+        } catch (IllegalArgumentException ex) {
+            throw new ChatGenerationException(
+                    CONFIGURATION_ERROR, "chat endpoint is invalid");
+        }
+    }
+
+    private ChatGenerationException protocolError() {
+        return new ChatGenerationException(
+                PROTOCOL_ERROR, "chat response is incompatible");
+    }
+}
