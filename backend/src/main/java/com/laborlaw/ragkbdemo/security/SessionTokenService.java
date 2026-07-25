@@ -19,7 +19,7 @@ public class SessionTokenService {
         return new SessionToken(rawToken, hash(rawToken));
     }
     public String hash(String rawToken) {
-        if (rawToken == null || rawToken.isBlank()) return null;
+        if (!isValidToken(rawToken)) return null;
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.US_ASCII));
             return hex(digest);
@@ -33,7 +33,11 @@ public class SessionTokenService {
     }
     private boolean isValidToken(String rawToken) {
         if (rawToken == null || !rawToken.matches("[A-Za-z0-9_-]{43}")) return false;
-        try { return Base64.getUrlDecoder().decode(rawToken).length == TOKEN_BYTES; }
+        try {
+            byte[] decoded = Base64.getUrlDecoder().decode(rawToken);
+            return decoded.length == TOKEN_BYTES
+                    && Base64.getUrlEncoder().withoutPadding().encodeToString(decoded).equals(rawToken);
+        }
         catch (IllegalArgumentException ex) { return false; }
     }
     private boolean isSha256(String expectedHash) { return expectedHash != null && expectedHash.matches("[0-9a-f]{64}"); }
