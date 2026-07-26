@@ -423,3 +423,12 @@ npm.cmd --version
 - 未配置 MySQL：Flyway 启动迁移以及涉及数据库读写的接口会失败。
 - 未配置 Elasticsearch：`/api/es/init-index`、`/api/legal-documents/{id}/index` 和 `/api/ai/ping` 的 ES 检查会失败。
 - 只启动本地开发页面时，`http://localhost:8080/api/health` 仍可用于确认后端是否起来。
+
+## QA ask backend routes and configuration
+
+Stable QA routes:
+
+- `POST /api/qa/ask` (for an existing session, send `X-QA-Session-Token`)
+- `GET /api/admin/qa/records` and `GET /api/admin/qa/citations` (administrator-only; send `X-Admin-Token`)
+
+QA tuning uses `RAG_QA_TOP_K`, `RAG_QA_MIN_SCORE`, `RAG_QA_MAX_QUOTE_CHARS`, `RAG_QA_MAX_CONTEXT_CHARS`, `RAG_QA_SESSION_DAYS`, `RAG_QA_SEQUENCE_RETRIES`, and `RAG_QA_STALE_AFTER`. See `docs/qa-ask-api.md` for the request contract, idempotent retry rules, and verification limits.
