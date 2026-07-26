@@ -1,0 +1,10 @@
+[
+  {"key":"labor-contract-law","file":"LaborContractLaw.json","title":"中华人民共和国劳动合同法","docType":"LAW","topics":"劳动合同","effectiveStatus":"EFFECTIVE"},
+  {"key":"labor-law","file":"LaborLaw.json","title":"中华人民共和国劳动法","docType":"LAW","topics":"劳动关系","effectiveStatus":"EFFECTIVE"},
+  {"key":"labor-dispute-arbitration","file":"LawonMediationandArbitrationofLaborDisputes.json","title":"中华人民共和国劳动争议调解仲裁法","docType":"LAW","topics":"调解,仲裁","effectiveStatus":"EFFECTIVE"},
+  {"key":"labor-contract-regulation","file":"Regulation.json","title":"中华人民共和国劳动合同法实施条例","docType":"REGULATION","topics":"劳动合同,实施条例","effectiveStatus":"EFFECTIVE"},
+  {"key":"work-injury-insurance","file":"RegulationsonWorkInjuryInsurance.json","title":"工伤保险条例","docType":"REGULATION","topics":"工伤保险","effectiveStatus":"EFFECTIVE"},
+  {"key":"social-insurance-law","file":"TheSocialInsuranceLaw.json","title":"中华人民共和国社会保险法","docType":"LAW","topics":"社会保险","effectiveStatus":"EFFECTIVE"},
+  {"key":"labor-dispute-interpretation-1","file":"explanation1.json","title":"劳动争议司法解释资料一","docType":"JUDICIAL_INTERPRETATION","topics":"劳动争议,司法解释","effectiveStatus":"EFFECTIVE"},
+  {"key":"labor-dispute-interpretation-2","file":"explanation2.json","title":"劳动争议司法解释资料二","docType":"JUDICIAL_INTERPRETATION","topics":"劳动争议,司法解释","effectiveStatus":"EFFECTIVE"}
+]

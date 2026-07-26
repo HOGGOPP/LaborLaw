@@ -63,3 +63,7 @@ app:
   admin:
     accounts: ${ADMIN_ACCOUNTS:}
     token: ${ADMIN_API_TOKEN:}
+local:
+  knowledge:
+    import-enabled: ${LOCAL_KNOWLEDGE_IMPORT_ENABLED:false}
+    data-dir: ${LOCAL_KNOWLEDGE_DATA_DIR:../request/data}
