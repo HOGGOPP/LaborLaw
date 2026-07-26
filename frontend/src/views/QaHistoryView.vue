@@ -1,375 +1,264 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Refresh, Search, View } from '@element-plus/icons-vue'
-import { getQaRecords, getQaCitations, normalizeQaHistoryPage } from '../api/qaHistory'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { Calendar, Clock, DocumentCopy, RefreshRight } from '@element-plus/icons-vue'
+import { getQaSessionHistory, normalizeQaHistoryPage } from '../api/qaHistory'
+import { clearQaSession, loadQaSession } from '../qa/sessionStore'
 
-const activeTab = ref('records')
+const emit = defineEmits(['open-consult'])
 
-// 问答记录
-const recordQueryForm = reactive(createRecordQueryForm())
-const recordListLoading = ref(false)
-const recordDetailDialogVisible = ref(false)
-const recordDetailLoading = ref(false)
-const recordDetail = ref(null)
-const recordTableRows = ref([])
-const recordPagination = reactive({
-  pageNo: 1,
-  pageSize: 10,
-  total: 0,
-  pages: 0
-})
+const session = ref(loadQaSession())
+const rows = ref([])
+const loading = ref(false)
+const viewState = ref(session.value ? 'ready' : 'no-session')
+const pagination = reactive({ pageNo: 1, pageSize: 10, total: 0, pages: 0 })
 
-// 回答引用
-const citationQueryForm = reactive(createCitationQueryForm())
-const citationListLoading = ref(false)
-const citationDetailDialogVisible = ref(false)
-const citationDetailLoading = ref(false)
-const citationDetail = ref(null)
-const citationTableRows = ref([])
-const citationPagination = reactive({
-  pageNo: 1,
-  pageSize: 10,
-  total: 0,
-  pages: 0
-})
+const hasRows = computed(() => rows.value.length > 0)
 
-const answerStatusOptions = [
-  { label: 'GENERATING', value: 'GENERATING' },
-  { label: 'COMPLETED', value: 'COMPLETED' },
-  { label: 'REFUSED', value: 'REFUSED' },
-  { label: 'INSUFFICIENT', value: 'INSUFFICIENT' },
-  { label: 'FAILED', value: 'FAILED' }
-]
-
-const statusTagTypeMap = {
-  GENERATING: 'warning',
-  COMPLETED: 'success',
-  REFUSED: 'danger',
-  INSUFFICIENT: 'info',
-  FAILED: 'danger'
-}
-
-function createRecordQueryForm() {
-  return { answer_status: '', topic_id: '' }
-}
-
-function createCitationQueryForm() {
-  return { claim_id: '', document_version_id: '', chunk_ref_id: '' }
+function errorStatus(error) {
+  return error?.response?.status ?? error?.responseStatus
 }
 
 function statusLabel(status) {
-  return status || '-'
+  return ({
+    COMPLETED: '已完成',
+    GENERATING: '生成中',
+    INSUFFICIENT: '依据不足',
+    REFUSED: '无法回答',
+    FAILED: '生成失败'
+  })[status] || status || '未知状态'
 }
 
-function statusTagType(status) {
-  return statusTagTypeMap[status] || 'info'
+function statusType(status) {
+  return ({
+    COMPLETED: 'success',
+    GENERATING: 'warning',
+    INSUFFICIENT: 'warning',
+    REFUSED: 'info',
+    FAILED: 'danger'
+  })[status] || 'info'
+}
+
+function safeSourceUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
+  } catch {
+    return null
+  }
 }
 
 function formatDateTime(value) {
-  if (!value) return '-'
+  if (!value) return '—'
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value).replace('T', ' ')
+  if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false
   }).format(date)
 }
 
-async function loadRecords(nextPageNo = recordPagination.pageNo, nextPageSize = recordPagination.pageSize) {
-  recordListLoading.value = true
+async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pageSize) {
+  const currentSession = session.value
+  if (!currentSession) {
+    rows.value = []
+    viewState.value = 'no-session'
+    return
+  }
+
+  loading.value = true
+  viewState.value = 'ready'
   try {
-    const params = { ...recordQueryForm, pageNo: nextPageNo, pageSize: nextPageSize }
-    if (params.topic_id) params.topic_id = Number(params.topic_id)
-    const page = normalizeQaHistoryPage(await getQaRecords(params))
-    recordTableRows.value = page.records
-    recordPagination.pageNo = page.current || nextPageNo
-    recordPagination.pageSize = page.size || nextPageSize
-    recordPagination.total = page.total || 0
-    recordPagination.pages = page.pages || 0
+    const page = normalizeQaHistoryPage(await getQaSessionHistory(
+      currentSession.sessionId,
+      currentSession.sessionToken,
+      { pageNo, pageSize }
+    ))
+    rows.value = page.records
+    pagination.pageNo = page.current
+    pagination.pageSize = page.size
+    pagination.total = page.total
+    pagination.pages = page.pages
   } catch (error) {
-    ElMessage.error(error?.message || '加载问答记录失败')
+    rows.value = []
+    pagination.total = 0
+    if (errorStatus(error) === 401 || errorStatus(error) === 403) {
+      clearQaSession()
+      session.value = null
+      viewState.value = 'expired'
+    } else {
+      viewState.value = 'failed'
+    }
   } finally {
-    recordListLoading.value = false
+    loading.value = false
   }
 }
 
-function handleRecordSearch() {
-  loadRecords(1, recordPagination.pageSize)
+function retryHistory() {
+  session.value = loadQaSession()
+  loadHistory()
 }
 
-function handleRecordReset() {
-  Object.assign(recordQueryForm, createRecordQueryForm())
-  loadRecords(1, recordPagination.pageSize)
+function openConsult() {
+  emit('open-consult')
 }
 
-function handleRecordPageChange(pageNo) {
-  loadRecords(pageNo, recordPagination.pageSize)
-}
-
-function handleRecordSizeChange(pageSize) {
-  loadRecords(1, pageSize)
-}
-
-async function openRecordDetail(row) {
-  recordDetailDialogVisible.value = true
-  recordDetailLoading.value = true
-  recordDetail.value = row
-  recordDetailLoading.value = false
-}
-
-async function loadCitations(nextPageNo = citationPagination.pageNo, nextPageSize = citationPagination.pageSize) {
-  citationListLoading.value = true
-  try {
-    const params = { ...citationQueryForm, pageNo: nextPageNo, pageSize: nextPageSize }
-    if (params.claim_id) params.claim_id = Number(params.claim_id)
-    if (params.document_version_id) params.document_version_id = Number(params.document_version_id)
-    if (params.chunk_ref_id) params.chunk_ref_id = Number(params.chunk_ref_id)
-    const page = normalizeQaHistoryPage(await getQaCitations(params))
-    citationTableRows.value = page.records
-    citationPagination.pageNo = page.current || nextPageNo
-    citationPagination.pageSize = page.size || nextPageSize
-    citationPagination.total = page.total || 0
-    citationPagination.pages = page.pages || 0
-  } catch (error) {
-    ElMessage.error(error?.message || '加载回答引用失败')
-  } finally {
-    citationListLoading.value = false
-  }
-}
-
-function handleCitationSearch() {
-  loadCitations(1, citationPagination.pageSize)
-}
-
-function handleCitationReset() {
-  Object.assign(citationQueryForm, createCitationQueryForm())
-  loadCitations(1, citationPagination.pageSize)
-}
-
-function handleCitationPageChange(pageNo) {
-  loadCitations(pageNo, citationPagination.pageSize)
-}
-
-function handleCitationSizeChange(pageSize) {
-  loadCitations(1, pageSize)
-}
-
-async function openCitationDetail(row) {
-  citationDetailDialogVisible.value = true
-  citationDetailLoading.value = true
-  citationDetail.value = row
-  citationDetailLoading.value = false
-}
-
-onMounted(() => {
-  loadRecords()
-  loadCitations()
-})
+onMounted(() => loadHistory())
 </script>
 
 <template>
-  <section class="page-template qa-history-page">
-    <div class="hero-copy compact">
-      <p class="eyebrow">QA HISTORY</p>
-      <h2>问答历史</h2>
-      <p>查看问答记录和回答引用的法律依据，追溯每一条回答的知识来源。</p>
+  <section class="page-template qa-history-page" data-testid="qa-history">
+    <div class="qa-history-hero">
+      <div class="hero-copy compact">
+        <p class="eyebrow">CURRENT SESSION</p>
+        <h2>问答历史</h2>
+        <p>这里只展示当前标签页中的咨询记录。每条回答都保留状态、处理建议和后端返回的法律来源。</p>
+      </div>
+      <el-button v-if="session" :icon="RefreshRight" :loading="loading" @click="retryHistory">
+        刷新记录
+      </el-button>
     </div>
 
-    <el-tabs v-model="activeTab" type="border-card">
-      <!-- 问答记录 Tab -->
-      <el-tab-pane label="问答记录" name="records">
-        <el-card class="paper-panel" shadow="never">
-          <template #header>
-            <div class="panel-title split-title">
-              <span>查询条件</span>
-              <el-button :icon="Refresh" @click="handleRecordReset">重置</el-button>
-            </div>
-          </template>
-          <el-form :model="recordQueryForm" inline label-width="120px">
-            <el-form-item label="回答状态">
-              <el-select v-model="recordQueryForm.answer_status" clearable placeholder="选择回答状态">
-                <el-option v-for="item in answerStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="问题分类ID">
-              <el-input v-model="recordQueryForm.topic_id" clearable placeholder="输入问题分类ID" />
-            </el-form-item>
-            <el-form-item>
-              <el-button type="primary" :icon="Search" @click="handleRecordSearch">查询</el-button>
-            </el-form-item>
-          </el-form>
-        </el-card>
+    <section v-if="viewState === 'no-session'" class="panel qa-history-state">
+      <el-empty
+        description="当前标签页还没有问答会话"
+        data-testid="qa-history-empty"
+      >
+        <p>先到智能咨询提出一个具体问题，回答和引用依据会自动保存在当前会话中。</p>
+        <el-button type="primary" @click="openConsult">发起智能咨询</el-button>
+      </el-empty>
+    </section>
 
-        <el-card class="paper-panel" shadow="never">
-          <template #header>
-            <div class="panel-title split-title">
-              <span>问答记录列表</span>
-              <el-tag effect="plain" type="info">共 {{ recordPagination.total }} 条</el-tag>
-            </div>
-          </template>
-          <div v-loading="recordListLoading">
-            <el-table :data="recordTableRows" @row-click="openRecordDetail" stripe empty-text="暂无问答记录">
-              <el-table-column prop="id" label="ID" width="80" />
-              <el-table-column prop="question" label="问题内容" min-width="260" show-overflow-tooltip />
-              <el-table-column prop="conclusion_summary" label="结论摘要" min-width="200" show-overflow-tooltip />
-              <el-table-column prop="answer_status" label="状态" width="120">
-                <template #default="scope">
-                  <el-tag :type="statusTagType(scope.row.answer_status)" effect="plain" size="small">{{ statusLabel(scope.row.answer_status) }}</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column prop="completed_at" label="完成时间" width="160">
-                <template #default="scope">{{ formatDateTime(scope.row.completed_at) }}</template>
-              </el-table-column>
-              <el-table-column prop="created_at" label="创建时间" width="160">
-                <template #default="scope">{{ formatDateTime(scope.row.created_at) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" width="100" fixed="right">
-                <template #default="scope">
-                  <el-button link type="primary" :icon="View" @click="openRecordDetail(scope.row)">详情</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
-          <div class="knowledge-pagination">
-            <el-pagination
-              v-model:current-page="recordPagination.pageNo"
-              v-model:page-size="recordPagination.pageSize"
-              :page-sizes="[10, 20, 50]"
-              :total="recordPagination.total"
-              layout="total, sizes, prev, pager, next, jumper"
-              background
-              @current-change="handleRecordPageChange"
-              @size-change="handleRecordSizeChange"
-            />
-          </div>
-        </el-card>
-      </el-tab-pane>
+    <section
+      v-else-if="viewState === 'expired'"
+      class="panel qa-history-state"
+      data-testid="qa-history-expired"
+      role="alert"
+    >
+      <el-empty description="当前会话已失效，请重新发起咨询">
+        <p>出于隐私保护，失效会话不会继续读取。新的咨询会创建新的当前会话。</p>
+        <el-button type="primary" @click="openConsult">重新发起咨询</el-button>
+      </el-empty>
+    </section>
 
-      <!-- 回答引用 Tab -->
-      <el-tab-pane label="回答引用" name="citations">
-        <el-card class="paper-panel" shadow="never">
-          <template #header>
-            <div class="panel-title split-title">
-              <span>查询条件</span>
-              <el-button :icon="Refresh" @click="handleCitationReset">重置</el-button>
-            </div>
-          </template>
-          <el-form :model="citationQueryForm" inline label-width="120px">
-            <el-form-item label="关键结论ID">
-              <el-input v-model="citationQueryForm.claim_id" clearable placeholder="输入关键结论ID" />
-            </el-form-item>
-            <el-form-item label="文档版本ID">
-              <el-input v-model="citationQueryForm.document_version_id" clearable placeholder="输入文档版本ID" />
-            </el-form-item>
-            <el-form-item label="片段引用ID">
-              <el-input v-model="citationQueryForm.chunk_ref_id" clearable placeholder="输入片段引用ID" />
-            </el-form-item>
-            <el-form-item>
-              <el-button type="primary" :icon="Search" @click="handleCitationSearch">查询</el-button>
-            </el-form-item>
-          </el-form>
-        </el-card>
+    <section
+      v-else-if="viewState === 'failed'"
+      class="panel qa-history-state"
+      data-testid="qa-history-failed"
+      role="alert"
+    >
+      <el-empty description="历史记录加载失败">
+        <p>请检查服务连接后重试。当前会话仍保留在这个标签页中。</p>
+        <el-button :icon="RefreshRight" type="primary" @click="retryHistory">重新加载</el-button>
+      </el-empty>
+    </section>
 
-        <el-card class="paper-panel" shadow="never">
-          <template #header>
-            <div class="panel-title split-title">
-              <span>引用依据列表</span>
-              <el-tag effect="plain" type="info">共 {{ citationPagination.total }} 条</el-tag>
-            </div>
-          </template>
-          <div v-loading="citationListLoading">
-            <el-table :data="citationTableRows" @row-click="openCitationDetail" stripe empty-text="暂无引用依据">
-              <el-table-column prop="id" label="ID" width="80" />
-              <el-table-column prop="claim_id" label="关键结论ID" width="100" />
-              <el-table-column prop="source_title_snapshot" label="来源标题" min-width="180" show-overflow-tooltip />
-              <el-table-column prop="article_no_snapshot" label="条款号" width="120" />
-              <el-table-column prop="relevance_score" label="相关度" width="100">
-                <template #default="scope">{{ scope.row.relevance_score ?? '-' }}</template>
-              </el-table-column>
-              <el-table-column prop="quote_snapshot" label="引用内容" min-width="260" show-overflow-tooltip />
-              <el-table-column prop="created_at" label="创建时间" width="160">
-                <template #default="scope">{{ formatDateTime(scope.row.created_at) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" width="100" fixed="right">
-                <template #default="scope">
-                  <el-button link type="primary" :icon="View" @click="openCitationDetail(scope.row)">详情</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
-          <div class="knowledge-pagination">
-            <el-pagination
-              v-model:current-page="citationPagination.pageNo"
-              v-model:page-size="citationPagination.pageSize"
-              :page-sizes="[10, 20, 50]"
-              :total="citationPagination.total"
-              layout="total, sizes, prev, pager, next, jumper"
-              background
-              @current-change="handleCitationPageChange"
-              @size-change="handleCitationSizeChange"
-            />
-          </div>
-        </el-card>
-      </el-tab-pane>
-    </el-tabs>
-
-    <!-- 问答记录详情弹窗 -->
-    <el-dialog v-model="recordDetailDialogVisible" title="问答记录详情" width="760px" destroy-on-close>
-      <div v-loading="recordDetailLoading">
-        <el-descriptions v-if="recordDetail" :column="1" border>
-          <el-descriptions-item label="记录ID">{{ recordDetail.id }}</el-descriptions-item>
-          <el-descriptions-item label="问题内容">{{ recordDetail.question || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="结论摘要">{{ recordDetail.conclusion_summary || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="回答状态">
-            <el-tag :type="statusTagType(recordDetail.answer_status)" effect="plain" size="small">{{ statusLabel(recordDetail.answer_status) }}</el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="维权流程">{{ recordDetail.action_steps || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="证据清单">{{ recordDetail.evidence_checklist || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="注意事项">{{ recordDetail.cautions || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="引用覆盖率">{{ recordDetail.citation_coverage ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="完成时间">{{ formatDateTime(recordDetail.completed_at) }}</el-descriptions-item>
-          <el-descriptions-item label="创建时间">{{ formatDateTime(recordDetail.created_at) }}</el-descriptions-item>
-        </el-descriptions>
+    <template v-else>
+      <div v-if="loading && !hasRows" class="panel qa-history-loading" aria-live="polite">
+        <el-skeleton :rows="5" animated />
+        <span>正在加载当前会话记录</span>
       </div>
-    </el-dialog>
 
-    <!-- 引用依据详情弹窗 -->
-    <el-dialog v-model="citationDetailDialogVisible" title="引用依据详情" width="760px" destroy-on-close>
-      <div v-loading="citationDetailLoading">
-        <el-descriptions v-if="citationDetail" :column="1" border>
-          <el-descriptions-item label="引用ID">{{ citationDetail.id }}</el-descriptions-item>
-          <el-descriptions-item label="关键结论ID">{{ citationDetail.claim_id }}</el-descriptions-item>
-          <el-descriptions-item label="文档版本ID">{{ citationDetail.document_version_id }}</el-descriptions-item>
-          <el-descriptions-item label="片段引用ID">{{ citationDetail.chunk_ref_id }}</el-descriptions-item>
-          <el-descriptions-item label="来源标题">{{ citationDetail.source_title_snapshot || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="来源标签">{{ citationDetail.source_label_snapshot || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="章节快照">{{ citationDetail.section_snapshot || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="条款号">{{ citationDetail.article_no_snapshot || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="来源链接">{{ citationDetail.source_url_snapshot || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="引用内容">{{ citationDetail.quote_snapshot || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="相关度分数">{{ citationDetail.relevance_score ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="检索排名">{{ citationDetail.retrieval_rank ?? '-' }}</el-descriptions-item>
-          <el-descriptions-item label="创建时间">{{ formatDateTime(citationDetail.created_at) }}</el-descriptions-item>
-        </el-descriptions>
+      <section v-else-if="!hasRows" class="panel qa-history-state">
+        <el-empty description="当前会话还没有可展示的回答" data-testid="qa-history-empty">
+          <p>返回智能咨询提出问题后，再到这里查看完整记录。</p>
+          <el-button type="primary" @click="openConsult">继续咨询</el-button>
+        </el-empty>
+      </section>
+
+      <div v-else class="qa-history-list">
+        <article
+          v-for="item in rows"
+          :key="item.answerId"
+          class="panel qa-history-item"
+          data-testid="qa-history-item"
+        >
+          <header class="qa-history-item-head">
+            <div>
+              <p class="qa-history-sequence">会话记录 {{ String(item.sequenceNo || 1).padStart(2, '0') }}</p>
+              <h3>{{ item.question }}</h3>
+            </div>
+            <el-tag :type="statusType(item.status)" effect="plain">
+              {{ statusLabel(item.status) }}
+            </el-tag>
+          </header>
+
+          <div class="qa-history-times">
+            <span><Calendar aria-hidden="true" />创建 {{ formatDateTime(item.createdAt) }}</span>
+            <span><Clock aria-hidden="true" />完成 {{ formatDateTime(item.completedAt) }}</span>
+          </div>
+
+          <div v-if="item.answer" class="qa-history-answer">
+            <section v-if="item.answer.conclusionSummary">
+              <h4>结论摘要</h4>
+              <p>{{ item.answer.conclusionSummary }}</p>
+            </section>
+            <section v-if="item.answer.actionSteps?.length">
+              <h4>下一步怎么做</h4>
+              <ol>
+                <li v-for="step in item.answer.actionSteps" :key="step">{{ step }}</li>
+              </ol>
+            </section>
+            <section v-if="item.answer.evidenceChecklist?.length">
+              <h4>建议准备的证据</h4>
+              <ul class="qa-chip-list">
+                <li v-for="evidence in item.answer.evidenceChecklist" :key="evidence">
+                  <DocumentCopy aria-hidden="true" />
+                  <span>{{ evidence }}</span>
+                </li>
+              </ul>
+            </section>
+            <section v-if="item.answer.cautions?.length" class="qa-cautions">
+              <h4>注意事项</h4>
+              <ul>
+                <li v-for="caution in item.answer.cautions" :key="caution">{{ caution }}</li>
+              </ul>
+            </section>
+            <p v-if="item.answer.disclaimer" class="qa-disclaimer">{{ item.answer.disclaimer }}</p>
+          </div>
+
+          <section v-if="item.citations?.length" class="qa-history-citations" aria-label="回答引用">
+            <h4>法律依据</h4>
+            <article
+              v-for="citation in item.citations"
+              :key="citation.citationNo"
+              class="qa-citation"
+              data-testid="qa-history-citation"
+            >
+              <div class="qa-citation-number" aria-hidden="true">
+                {{ String(citation.citationNo).padStart(2, '0') }}
+              </div>
+              <div class="qa-citation-body">
+                <div class="qa-citation-heading">
+                  <h4>{{ citation.sourceTitle || '法律依据' }}</h4>
+                  <span v-if="citation.articleNo">{{ citation.articleNo }}</span>
+                </div>
+                <p v-if="citation.section" class="qa-citation-section">{{ citation.section }}</p>
+                <blockquote v-if="citation.quote">{{ citation.quote }}</blockquote>
+                <a
+                  v-if="safeSourceUrl(citation.sourceUrl)"
+                  :href="safeSourceUrl(citation.sourceUrl)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >查看来源</a>
+              </div>
+            </article>
+          </section>
+        </article>
       </div>
-    </el-dialog>
+
+      <el-pagination
+        v-if="pagination.total > pagination.pageSize"
+        v-model:current-page="pagination.pageNo"
+        v-model:page-size="pagination.pageSize"
+        class="qa-history-pagination"
+        :page-sizes="[10, 20, 50]"
+        :total="pagination.total"
+        layout="total, sizes, prev, pager, next"
+        background
+        @current-change="pageNo => loadHistory(pageNo, pagination.pageSize)"
+        @size-change="pageSize => loadHistory(1, pageSize)"
+      />
+    </template>
   </section>
 </template>
-
-<style scoped>
-.qa-history-page .el-tabs {
-  margin-top: 16px;
-}
-.qa-history-page .paper-panel {
-  margin-bottom: 16px;
-}
-.knowledge-pagination {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-</style>
