@@ -1,0 +1,184 @@
+package com.laborlaw.ragkbdemo.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.entity.QaAnswer;
+import com.laborlaw.ragkbdemo.entity.QaAnswerCitation;
+import com.laborlaw.ragkbdemo.entity.QaAnswerClaim;
+import com.laborlaw.ragkbdemo.entity.QaMessage;
+import com.laborlaw.ragkbdemo.entity.QaSession;
+import com.laborlaw.ragkbdemo.exception.ApiOperationException;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerCitationMapper;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerClaimMapper;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerMapper;
+import com.laborlaw.ragkbdemo.mapper.QaMessageMapper;
+import com.laborlaw.ragkbdemo.mapper.QaSessionMapper;
+import com.laborlaw.ragkbdemo.security.QaSessionAccessVerifier;
+import com.laborlaw.ragkbdemo.vo.PageVO;
+import com.laborlaw.ragkbdemo.vo.QaSessionHistoryItemVO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class QaSessionHistoryServiceTest {
+    private static final String SESSION_ID = "01K00000000000000000000000";
+    private static final String RAW_TOKEN = "raw-session-token";
+    @Mock private QaSessionMapper sessionMapper;
+    @Mock private QaMessageMapper messageMapper;
+    @Mock private QaAnswerMapper answerMapper;
+    @Mock private QaAnswerClaimMapper claimMapper;
+    @Mock private QaAnswerCitationMapper citationMapper;
+    @Mock private QaSessionAccessVerifier verifier;
+    private QaSessionHistoryService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new QaSessionHistoryService(sessionMapper, messageMapper, answerMapper,
+                claimMapper, citationMapper, verifier, new ObjectMapper());
+    }
+
+    @Test
+    void pagesOnlyAnswersWhoseQuestionBelongsToValidatedSession() {
+        when(sessionMapper.selectOne(any())).thenReturn(session(10L));
+        when(messageMapper.selectPage(any(), any())).thenReturn(pageOf(question(201L, 10L, 3, "redacted question")));
+        when(answerMapper.selectList(any())).thenReturn(List.of(answer(101L, 201L, "ANSWER_PUBLIC_ID", "COMPLETED")));
+        when(claimMapper.selectList(any())).thenReturn(List.of(claim(301L, 101L)));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation(301L, 1), citation(999L, 9)));
+
+        PageVO<QaSessionHistoryItemVO> page = service.page(SESSION_ID, RAW_TOKEN, 1, 10);
+
+        assertThat(page.getRecords()).extracting(QaSessionHistoryItemVO::answerId)
+                .containsExactly("ANSWER_PUBLIC_ID");
+        QaSessionHistoryItemVO item = page.getRecords().get(0);
+        assertThat(item.question()).isEqualTo("redacted question");
+        assertThat(item.answer().actionSteps()).containsExactly("step one");
+        assertThat(item.citations()).extracting(c -> c.citationNo()).containsExactly(1);
+        assertThat(item.createdAt()).isEqualTo(LocalDateTime.of(2026, 7, 26, 9, 0));
+        verify(verifier).verify(any(QaSession.class), eq(RAW_TOKEN), any());
+        ArgumentCaptor<QueryWrapper<QaMessage>> messages = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(messageMapper).selectPage(any(), messages.capture());
+        assertThat(messages.getValue().getSqlSegment()).contains("session_id", "role", "seq_no");
+    }
+
+    @Test
+    void preservesDescendingQuestionSequenceAndReturnsImmutableLists() {
+        when(sessionMapper.selectOne(any())).thenReturn(session(10L));
+        when(messageMapper.selectPage(any(), any())).thenReturn(pageOf(
+                question(202L, 10L, 5, "new redacted question"),
+                question(201L, 10L, 3, "old redacted question")));
+        when(answerMapper.selectList(any())).thenReturn(List.of(
+                answer(102L, 202L, "ANSWER_NEW", "GENERATING"),
+                answer(101L, 201L, "ANSWER_OLD", "FAILED")));
+        when(claimMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QaSessionHistoryItemVO> page = service.page(SESSION_ID, RAW_TOKEN, 1, 10);
+
+        assertThat(page.getRecords()).extracting(QaSessionHistoryItemVO::sequenceNo).containsExactly(5, 3);
+        assertThat(page.getRecords().get(0).degraded()).isFalse();
+        assertThat(page.getRecords().get(1).degraded()).isTrue();
+        assertThat(page.getRecords().get(1).diagnosticCode()).isEqualTo("SAFE_REFUSAL");
+        assertThatThrownBy(() -> page.getRecords().add(page.getRecords().get(0)))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> page.getRecords().get(0).citations().add(null))
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void rejectsPageSizesAboveThePublicHundredRowCap() {
+        assertThatThrownBy(() -> service.page(SESSION_ID, RAW_TOKEN, 1, 101))
+                .isInstanceOf(ApiOperationException.class)
+                .hasMessage("Page parameters are invalid");
+    }
+
+    @Test
+    void returnsAnEmptyImmutablePageWhenTheValidatedSessionHasNoQuestions() {
+        when(sessionMapper.selectOne(any())).thenReturn(session(10L));
+        when(messageMapper.selectPage(any(), any())).thenReturn(new Page<QaMessage>(1, 10, 0));
+
+        PageVO<QaSessionHistoryItemVO> page = service.page(SESSION_ID, RAW_TOKEN, 1, 10);
+
+        assertThat(page.getRecords()).isEmpty();
+        assertThat(page.getTotal()).isZero();
+        assertThat(page.getPages()).isZero();
+        assertThatThrownBy(() -> page.getRecords().add(null)).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    private QaSession session(long id) {
+        QaSession session = new QaSession();
+        session.setId(id);
+        session.setPublicId(SESSION_ID);
+        return session;
+    }
+
+    private Page<QaMessage> pageOf(QaMessage... messages) {
+        Page<QaMessage> page = new Page<>(1, 10, messages.length);
+        page.setRecords(List.of(messages));
+        return page;
+    }
+
+    private QaMessage question(long id, long sessionId, int sequence, String redacted) {
+        QaMessage question = new QaMessage();
+        question.setId(id);
+        question.setSessionId(sessionId);
+        question.setSeqNo(sequence);
+        question.setRole("USER");
+        question.setContentRedacted(redacted);
+        question.setCreatedAt(LocalDateTime.of(2026, 7, 26, 9, 0));
+        return question;
+    }
+
+    private QaAnswer answer(long id, long questionId, String publicId, String status) {
+        QaAnswer answer = new QaAnswer();
+        answer.setId(id);
+        answer.setQuestionMessageId(questionId);
+        answer.setPublicId(publicId);
+        answer.setAnswerStatus(status);
+        answer.setConclusionSummary("summary");
+        answer.setActionSteps("[\"step one\"]");
+        answer.setEvidenceChecklist("[\"evidence\"]");
+        answer.setCautions("[\"caution\"]");
+        answer.setDisclaimerText("disclaimer");
+        answer.setRefusalCode("SAFE_REFUSAL");
+        answer.setCompletedAt(LocalDateTime.of(2026, 7, 26, 9, 1));
+        return answer;
+    }
+
+    private QaAnswerClaim claim(long id, long answerId) {
+        QaAnswerClaim claim = new QaAnswerClaim();
+        claim.setId(id);
+        claim.setAnswerId(answerId);
+        return claim;
+    }
+
+    private QaAnswerCitation citation(long claimId, int number) {
+        QaAnswerCitation citation = new QaAnswerCitation();
+        citation.setClaimId(claimId);
+        citation.setCitationNo(number);
+        citation.setChunkRefId(11L);
+        citation.setDocumentVersionId(22L);
+        citation.setSourceTitleSnapshot("source");
+        citation.setSourceLabelSnapshot("label");
+        citation.setSectionSnapshot("section");
+        citation.setArticleNoSnapshot("article");
+        citation.setQuoteSnapshot("quote");
+        citation.setSourceUrlSnapshot("https://example.test/law");
+        citation.setRelevanceScore(new BigDecimal("0.9"));
+        return citation;
+    }
+}

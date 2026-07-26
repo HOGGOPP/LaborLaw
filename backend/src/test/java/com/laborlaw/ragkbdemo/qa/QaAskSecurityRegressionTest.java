@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.controller.GlobalExceptionHandler;
 import com.laborlaw.ragkbdemo.controller.QaAskController;
+import com.laborlaw.ragkbdemo.controller.QaSessionHistoryController;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCommand;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskDiagnostic;
@@ -32,6 +33,9 @@ import com.laborlaw.ragkbdemo.security.QaQuestionPolicy;
 import com.laborlaw.ragkbdemo.service.QaAnswerCompletionService;
 import com.laborlaw.ragkbdemo.service.QaAskPreparationService;
 import com.laborlaw.ragkbdemo.service.QaAskService;
+import com.laborlaw.ragkbdemo.service.QaSessionHistoryService;
+import com.laborlaw.ragkbdemo.vo.PageVO;
+import com.laborlaw.ragkbdemo.vo.QaSessionHistoryItemVO;
 import com.laborlaw.ragkbdemo.service.EvidenceContextFactory;
 import com.laborlaw.ragkbdemo.service.StructuredLegalAnswerParser;
 import org.junit.jupiter.api.Test;
@@ -47,6 +51,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,6 +63,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class QaAskSecurityRegressionTest {
@@ -74,6 +80,26 @@ class QaAskSecurityRegressionTest {
     private static final String SESSION_ID = "01K00000000000000000000000";
     private static final String ANSWER_ID = "01K10000000000000000000000";
 
+    @Test
+    void sessionHistoryResponseNeverEchoesPresentedTokenOrRawProviderOutput() throws Exception {
+        QaSessionHistoryService history = mock(QaSessionHistoryService.class);
+        QaSessionHistoryItemVO item = new QaSessionHistoryItemVO(ANSWER_ID, 1, "redacted question",
+                "FAILED", null, List.of(), true, "CHAT_UNAVAILABLE",
+                LocalDateTime.of(2026, 7, 26, 9, 0), null);
+        when(history.page(SESSION_ID, RAW_TOKEN, 1, 10))
+                .thenReturn(new PageVO<>(List.of(item), 1L, 1L, 10L, 1L));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new QaSessionHistoryController(history))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+
+        String body = mvc.perform(get("/api/qa/sessions/{id}/answers", SESSION_ID)
+                        .header("X-QA-Session-Token", RAW_TOKEN))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(body).contains("redacted question", ANSWER_ID);
+        assertContainsNoRawMarkers(body);
+    }
     @Test
     void controlledRetrievalFailureDoesNotExposeRawRequestOrProviderDetails() {
         QaAskPreparationService preparation = mock(QaAskPreparationService.class);

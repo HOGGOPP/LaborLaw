@@ -30,6 +30,7 @@ import com.laborlaw.ragkbdemo.mapper.QaAnswerClaimMapper;
 import com.laborlaw.ragkbdemo.mapper.QaMessageMapper;
 import com.laborlaw.ragkbdemo.mapper.QaSessionMapper;
 import com.laborlaw.ragkbdemo.security.QuestionRedactor;
+import com.laborlaw.ragkbdemo.security.QaSessionAccessVerifier;
 import com.laborlaw.ragkbdemo.security.SessionTokenService;
 import com.laborlaw.ragkbdemo.support.PublicIdGenerator;
 import org.springframework.dao.DuplicateKeyException;
@@ -59,6 +60,7 @@ public class QaAskPreparationService {
     private final AiPromptMapper promptMapper;
     private final AiPromptVersionMapper promptVersionMapper;
     private final SessionTokenService tokenService;
+    private final QaSessionAccessVerifier sessionAccessVerifier;
     private final QuestionRedactor questionRedactor;
     private final PublicIdGenerator publicIdGenerator;
     private final ObjectMapper objectMapper;
@@ -75,6 +77,7 @@ public class QaAskPreparationService {
             AiPromptMapper promptMapper,
             AiPromptVersionMapper promptVersionMapper,
             SessionTokenService tokenService,
+            QaSessionAccessVerifier sessionAccessVerifier,
             QuestionRedactor questionRedactor,
             PublicIdGenerator publicIdGenerator,
             ObjectMapper objectMapper,
@@ -89,6 +92,7 @@ public class QaAskPreparationService {
         this.promptMapper = promptMapper;
         this.promptVersionMapper = promptVersionMapper;
         this.tokenService = tokenService;
+        this.sessionAccessVerifier = sessionAccessVerifier;
         this.questionRedactor = questionRedactor;
         this.publicIdGenerator = publicIdGenerator;
         this.objectMapper = objectMapper;
@@ -140,18 +144,9 @@ public class QaAskPreparationService {
     }
 
     private QaAskPreparation prepareExistingSession(QaAskCommand command) {
-        if (command.sessionToken() == null) {
-            throw new ApiOperationException(401, "Session token is required");
-        }
         QaSession session = sessionMapper.selectByPublicIdForUpdate(command.sessionId());
-        if (session == null || !tokenService.matches(command.sessionToken(), session.getAccessTokenHash())) {
-            throw new ApiOperationException(403, "Session access denied");
-        }
         LocalDateTime now = LocalDateTime.now();
-        if (!"ACTIVE".equals(session.getStatus()) || session.getExpiresAt() == null
-                || !session.getExpiresAt().isAfter(now)) {
-            throw new ApiOperationException(403, "Session is unavailable");
-        }
+        sessionAccessVerifier.verify(session, command.sessionToken(), now);
         QaMessage existingQuestion = messageMapper.selectIdempotentQuestion(
                 session.getId(), command.clientRequestId());
         if (existingQuestion != null) {

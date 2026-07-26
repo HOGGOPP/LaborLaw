@@ -23,6 +23,7 @@ import com.laborlaw.ragkbdemo.mapper.QaAnswerClaimMapper;
 import com.laborlaw.ragkbdemo.mapper.QaMessageMapper;
 import com.laborlaw.ragkbdemo.mapper.QaSessionMapper;
 import com.laborlaw.ragkbdemo.security.QuestionRedactor;
+import com.laborlaw.ragkbdemo.security.QaSessionAccessVerifier;
 import com.laborlaw.ragkbdemo.security.SessionTokenService;
 import com.laborlaw.ragkbdemo.support.PublicIdGenerator;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,6 +81,7 @@ class QaAskPreparationServiceTest {
     @Mock private AiPromptMapper promptMapper;
     @Mock private AiPromptVersionMapper promptVersionMapper;
     @Mock private SessionTokenService tokenService;
+    private QaSessionAccessVerifier sessionAccessVerifier;
     @Mock private QuestionRedactor questionRedactor;
     @Mock private PublicIdGenerator publicIdGenerator;
     @Captor private ArgumentCaptor<QaSession> sessionCaptor;
@@ -95,9 +97,10 @@ class QaAskPreparationServiceTest {
         properties = new QaAskProperties();
         transactionManager = new RecordingTransactionManager();
         transactionTemplate = new TransactionTemplate(transactionManager);
+        sessionAccessVerifier = new QaSessionAccessVerifier(tokenService);
         service = new QaAskPreparationService(transactionTemplate, sessionMapper, messageMapper,
                 answerMapper, claimMapper, citationMapper, generationRunMapper, promptMapper,
-                promptVersionMapper, tokenService, questionRedactor, publicIdGenerator,
+                promptVersionMapper, tokenService, sessionAccessVerifier, questionRedactor, publicIdGenerator,
                 new ObjectMapper(), properties);
         when(publicIdGenerator.nextId()).thenReturn(SESSION_ID, ANSWER_ID, RUN_ID);
         AiPrompt prompt = new AiPrompt();
