@@ -1,8 +1,13 @@
 package com.laborlaw.ragkbdemo.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
+import com.laborlaw.ragkbdemo.domain.qa.QaAskCitation;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCommand;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskPreparation;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskResult;
@@ -10,6 +15,8 @@ import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.AiPrompt;
 import com.laborlaw.ragkbdemo.entity.AiPromptVersion;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
+import com.laborlaw.ragkbdemo.entity.QaAnswerCitation;
+import com.laborlaw.ragkbdemo.entity.QaAnswerClaim;
 import com.laborlaw.ragkbdemo.entity.QaMessage;
 import com.laborlaw.ragkbdemo.entity.QaSession;
 import com.laborlaw.ragkbdemo.exception.ApiOperationException;
@@ -17,6 +24,8 @@ import com.laborlaw.ragkbdemo.mapper.AiGenerationRunMapper;
 import com.laborlaw.ragkbdemo.mapper.AiPromptMapper;
 import com.laborlaw.ragkbdemo.mapper.AiPromptVersionMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerMapper;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerCitationMapper;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerClaimMapper;
 import com.laborlaw.ragkbdemo.mapper.QaMessageMapper;
 import com.laborlaw.ragkbdemo.mapper.QaSessionMapper;
 import com.laborlaw.ragkbdemo.security.QuestionRedactor;
@@ -27,7 +36,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class QaAskPreparationService {
@@ -39,12 +52,15 @@ public class QaAskPreparationService {
     private final QaSessionMapper sessionMapper;
     private final QaMessageMapper messageMapper;
     private final QaAnswerMapper answerMapper;
+    private final QaAnswerClaimMapper claimMapper;
+    private final QaAnswerCitationMapper citationMapper;
     private final AiGenerationRunMapper generationRunMapper;
     private final AiPromptMapper promptMapper;
     private final AiPromptVersionMapper promptVersionMapper;
     private final SessionTokenService tokenService;
     private final QuestionRedactor questionRedactor;
     private final PublicIdGenerator publicIdGenerator;
+    private final ObjectMapper objectMapper;
     private final QaAskProperties properties;
 
     public QaAskPreparationService(
@@ -52,23 +68,29 @@ public class QaAskPreparationService {
             QaSessionMapper sessionMapper,
             QaMessageMapper messageMapper,
             QaAnswerMapper answerMapper,
+            QaAnswerClaimMapper claimMapper,
+            QaAnswerCitationMapper citationMapper,
             AiGenerationRunMapper generationRunMapper,
             AiPromptMapper promptMapper,
             AiPromptVersionMapper promptVersionMapper,
             SessionTokenService tokenService,
             QuestionRedactor questionRedactor,
             PublicIdGenerator publicIdGenerator,
+            ObjectMapper objectMapper,
             QaAskProperties properties) {
         this.transactionTemplate = transactionTemplate;
         this.sessionMapper = sessionMapper;
         this.messageMapper = messageMapper;
         this.answerMapper = answerMapper;
+        this.claimMapper = claimMapper;
+        this.citationMapper = citationMapper;
         this.generationRunMapper = generationRunMapper;
         this.promptMapper = promptMapper;
         this.promptVersionMapper = promptVersionMapper;
         this.tokenService = tokenService;
         this.questionRedactor = questionRedactor;
         this.publicIdGenerator = publicIdGenerator;
+        this.objectMapper = objectMapper;
         this.properties = properties;
     }
 
@@ -132,6 +154,8 @@ public class QaAskPreparationService {
         QaMessage existingQuestion = messageMapper.selectIdempotentQuestion(
                 session.getId(), command.clientRequestId());
         if (existingQuestion != null) {
+            session.setLastActiveAt(now);
+            sessionMapper.updateById(session);
             return existingPreparation(session, existingQuestion);
         }
         return createPreparation(command, session, null, currentPrompt(), now);
@@ -230,10 +254,7 @@ public class QaAskPreparationService {
         QaAskPreparation.Disposition disposition = status == QaAnswerStatus.GENERATING
                 ? QaAskPreparation.Disposition.GENERATING
                 : QaAskPreparation.Disposition.TERMINAL;
-        QaAskResult result = new QaAskResult(
-                session.getPublicId(), null, answer.getPublicId(), status,
-                answer.getConclusionSummary(), List.of(), List.of(), List.of(),
-                answer.getDisclaimerText(), List.of(), false, null);
+        QaAskResult result = restorePersistedResult(session, answer, status);
         return new QaAskPreparation(
                 session.getId(), session.getPublicId(), null,
                 question.getId(), assistant.getId(), answer.getId(), answer.getPublicId(),
@@ -241,6 +262,104 @@ public class QaAskPreparationService {
                 question.getContentRedacted(), disposition, result);
     }
 
+    private QaAskResult restorePersistedResult(
+            QaSession session,
+            QaAnswer answer,
+            QaAnswerStatus status) {
+        try {
+            if (status == QaAnswerStatus.GENERATING) {
+                return new QaAskResult(
+                        session.getPublicId(), null, answer.getPublicId(), status,
+                        null, List.of(), List.of(), List.of(), null, List.of(), false, null);
+            }
+            return new QaAskResult(
+                    session.getPublicId(), null, answer.getPublicId(), status,
+                    answer.getConclusionSummary(), parseStringList(answer.getActionSteps()),
+                    parseStringList(answer.getEvidenceChecklist()), parseStringList(answer.getCautions()),
+                    answer.getDisclaimerText(), restoreCitations(answer.getId()), false, null);
+        } catch (ApiOperationException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw persistedStateUnavailable();
+        }
+    }
+
+    private List<String> parseStringList(String persistedJson) {
+        if (persistedJson == null || persistedJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode root = objectMapper.readTree(persistedJson);
+            if (root == null || !root.isArray()) {
+                throw persistedStateUnavailable();
+            }
+            List<String> values = new ArrayList<>(root.size());
+            for (JsonNode value : root) {
+                if (!value.isTextual()) {
+                    throw persistedStateUnavailable();
+                }
+                values.add(value.textValue());
+            }
+            return List.copyOf(values);
+        } catch (ApiOperationException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw persistedStateUnavailable();
+        }
+    }
+
+    private List<QaAskCitation> restoreCitations(Long answerId) {
+        requireId(answerId);
+        List<QaAnswerClaim> claims = claimMapper.selectList(new QueryWrapper<QaAnswerClaim>()
+                .eq("answer_id", answerId)
+                .orderByAsc("claim_no", "id"));
+        if (claims == null || claims.isEmpty()) {
+            return List.of();
+        }
+        List<Long> claimIds = new ArrayList<>(claims.size());
+        for (QaAnswerClaim claim : claims) {
+            requireId(claim == null ? null : claim.getId());
+            claimIds.add(claim.getId());
+        }
+        Set<Long> allowedClaimIds = new HashSet<>(claimIds);
+        List<QaAnswerCitation> persisted = citationMapper.selectList(
+                new QueryWrapper<QaAnswerCitation>()
+                        .in("claim_id", claimIds)
+                        .orderByAsc("citation_no", "id"));
+        if (persisted == null) {
+            throw persistedStateUnavailable();
+        }
+        try {
+            return persisted.stream()
+                    .map(citation -> toCitation(citation, allowedClaimIds))
+                    .sorted(Comparator.comparingInt(QaAskCitation::citationNo))
+                    .toList();
+        } catch (ApiOperationException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw persistedStateUnavailable();
+        }
+    }
+
+    private QaAskCitation toCitation(QaAnswerCitation citation, Set<Long> allowedClaimIds) {
+        if (citation == null || citation.getClaimId() == null
+                || !allowedClaimIds.contains(citation.getClaimId())
+                || citation.getCitationNo() == null) {
+            throw persistedStateUnavailable();
+        }
+        return new QaAskCitation(
+                citation.getCitationNo(),
+                citation.getChunkRefId() == null ? 0 : citation.getChunkRefId(),
+                citation.getDocumentVersionId() == null ? 0 : citation.getDocumentVersionId(),
+                citation.getSourceTitleSnapshot(), citation.getSourceLabelSnapshot(),
+                citation.getSectionSnapshot(), citation.getArticleNoSnapshot(),
+                citation.getQuoteSnapshot(), citation.getSourceUrlSnapshot(),
+                citation.getRelevanceScore());
+    }
+
+    private ApiOperationException persistedStateUnavailable() {
+        return new ApiOperationException(500, PERSISTED_STATE_UNAVAILABLE);
+    }
     private PromptConfiguration currentPrompt() {
         AiPrompt prompt = promptMapper.selectOne(new LambdaQueryWrapper<AiPrompt>()
                 .eq(AiPrompt::getPromptCode, PROMPT_CODE)

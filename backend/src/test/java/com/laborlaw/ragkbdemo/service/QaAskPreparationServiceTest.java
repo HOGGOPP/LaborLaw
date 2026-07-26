@@ -1,5 +1,7 @@
 package com.laborlaw.ragkbdemo.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCommand;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskPreparation;
@@ -7,6 +9,8 @@ import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.AiPrompt;
 import com.laborlaw.ragkbdemo.entity.AiPromptVersion;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
+import com.laborlaw.ragkbdemo.entity.QaAnswerCitation;
+import com.laborlaw.ragkbdemo.entity.QaAnswerClaim;
 import com.laborlaw.ragkbdemo.entity.QaMessage;
 import com.laborlaw.ragkbdemo.entity.QaSession;
 import com.laborlaw.ragkbdemo.exception.ApiOperationException;
@@ -14,6 +18,8 @@ import com.laborlaw.ragkbdemo.mapper.AiGenerationRunMapper;
 import com.laborlaw.ragkbdemo.mapper.AiPromptMapper;
 import com.laborlaw.ragkbdemo.mapper.AiPromptVersionMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerMapper;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerCitationMapper;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerClaimMapper;
 import com.laborlaw.ragkbdemo.mapper.QaMessageMapper;
 import com.laborlaw.ragkbdemo.mapper.QaSessionMapper;
 import com.laborlaw.ragkbdemo.security.QuestionRedactor;
@@ -30,12 +36,17 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -58,10 +69,13 @@ class QaAskPreparationServiceTest {
     private static final String RUN_ID = "01K20000000000000000000000";
     private static final LocalDate DATE = LocalDate.of(2026, 7, 25);
 
-    @Mock private TransactionTemplate transactionTemplate;
+    private TransactionTemplate transactionTemplate;
+    private RecordingTransactionManager transactionManager;
     @Mock private QaSessionMapper sessionMapper;
     @Mock private QaMessageMapper messageMapper;
     @Mock private QaAnswerMapper answerMapper;
+    @Mock private QaAnswerClaimMapper claimMapper;
+    @Mock private QaAnswerCitationMapper citationMapper;
     @Mock private AiGenerationRunMapper generationRunMapper;
     @Mock private AiPromptMapper promptMapper;
     @Mock private AiPromptVersionMapper promptVersionMapper;
@@ -79,14 +93,12 @@ class QaAskPreparationServiceTest {
     @BeforeEach
     void setUp() {
         properties = new QaAskProperties();
+        transactionManager = new RecordingTransactionManager();
+        transactionTemplate = new TransactionTemplate(transactionManager);
         service = new QaAskPreparationService(transactionTemplate, sessionMapper, messageMapper,
-                answerMapper, generationRunMapper, promptMapper, promptVersionMapper, tokenService,
-                questionRedactor, publicIdGenerator, properties);
-        when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
-            @SuppressWarnings("unchecked")
-            TransactionCallback<QaAskPreparation> callback = invocation.getArgument(0);
-            return callback.doInTransaction(org.mockito.Mockito.mock(TransactionStatus.class));
-        });
+                answerMapper, claimMapper, citationMapper, generationRunMapper, promptMapper,
+                promptVersionMapper, tokenService, questionRedactor, publicIdGenerator,
+                new ObjectMapper(), properties);
         when(publicIdGenerator.nextId()).thenReturn(SESSION_ID, ANSWER_ID, RUN_ID);
         AiPrompt prompt = new AiPrompt();
         prompt.setId(71L);
@@ -191,23 +203,45 @@ class QaAskPreparationServiceTest {
     }
 
     @Test
-    void returnsTerminalDuplicateWithoutAnyNewWrites() {
+    void restoresTheCompleteTerminalDuplicateAndUpdatesSessionActivityWithoutWrites() {
         QaSession session = activeSession();
+        LocalDateTime previousActivity = LocalDateTime.now().minusHours(1);
+        session.setLastActiveAt(previousActivity);
         QaMessage question = questionMessage(100L);
         QaMessage assistant = assistantMessage(101L);
         QaAnswer answer = answer(300L, "COMPLETED");
+        answer.setConclusionSummary("persisted conclusion");
+        answer.setActionSteps("[\"step one\",\"step two\"]");
+        answer.setEvidenceChecklist("[\"contract\"]");
+        answer.setCautions("[\"deadline\"]");
+        answer.setDisclaimerText("persisted disclaimer");
         AiGenerationRun run = run(400L, "SUCCEEDED");
+        QaAnswerClaim claim = claim(500L, 300L);
+        QaAnswerCitation citation = citation(500L, 2, 11L, 22L, new BigDecimal("0.91"));
         when(sessionMapper.selectByPublicIdForUpdate(SESSION_ID)).thenReturn(session);
         when(tokenService.matches("presented-token", session.getAccessTokenHash())).thenReturn(true);
         when(messageMapper.selectIdempotentQuestion(10L, "request-1")).thenReturn(question);
         when(messageMapper.selectById(101L)).thenReturn(assistant);
         when(answerMapper.selectOne(any())).thenReturn(answer);
         when(generationRunMapper.selectOne(any())).thenReturn(run);
+        when(claimMapper.selectList(any())).thenReturn(List.of(claim));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation));
 
         QaAskPreparation preparation = service.prepare(existingCommand("presented-token"));
 
         assertThat(preparation.disposition()).isEqualTo(QaAskPreparation.Disposition.TERMINAL);
         assertThat(preparation.persistedResult().status().name()).isEqualTo("COMPLETED");
+        assertThat(preparation.persistedResult().conclusionSummary()).isEqualTo("persisted conclusion");
+        assertThat(preparation.persistedResult().actionSteps()).containsExactly("step one", "step two");
+        assertThat(preparation.persistedResult().evidenceChecklist()).containsExactly("contract");
+        assertThat(preparation.persistedResult().cautions()).containsExactly("deadline");
+        assertThat(preparation.persistedResult().disclaimer()).isEqualTo("persisted disclaimer");
+        assertThat(preparation.persistedResult().citations()).containsExactly(
+                new com.laborlaw.ragkbdemo.domain.qa.QaAskCitation(
+                        2, 11L, 22L, "source title", "source label", "section",
+                        "article", "trusted quote", "https://example.test/law", new BigDecimal("0.91")));
+        verify(sessionMapper).updateById(sessionCaptor.capture());
+        assertThat(sessionCaptor.getValue().getLastActiveAt()).isAfter(previousActivity);
         verify(messageMapper, never()).insert(any(QaMessage.class));
         verify(answerMapper, never()).insert(any(QaAnswer.class));
         verify(generationRunMapper, never()).insert(any(AiGenerationRun.class));
@@ -231,10 +265,75 @@ class QaAskPreparationServiceTest {
 
         assertThat(preparation.disposition()).isEqualTo(QaAskPreparation.Disposition.GENERATING);
         assertThat(preparation.persistedResult().status().name()).isEqualTo("GENERATING");
+        assertThat(preparation.persistedResult().actionSteps()).isEmpty();
+        assertThat(preparation.persistedResult().evidenceChecklist()).isEmpty();
+        assertThat(preparation.persistedResult().cautions()).isEmpty();
+        assertThat(preparation.persistedResult().citations()).isEmpty();
+        verify(claimMapper, never()).selectList(any());
+        verify(citationMapper, never()).selectList(any());
+        verify(sessionMapper).updateById(sessionCaptor.capture());
+        assertThat(sessionCaptor.getValue().getLastActiveAt()).isNotNull();
         verify(messageMapper, never()).insert(any(QaMessage.class));
         verify(answerMapper, never()).insert(any(QaAnswer.class));
     }
 
+    @Test
+    void rejectsMalformedPersistedListsWithAFixedSafeFailure() {
+        QaAnswer answer = answer(300L, "COMPLETED");
+        answer.setActionSteps("provider-secret-not-json");
+        stubExistingDuplicate(answer);
+
+        assertThatThrownBy(() -> service.prepare(existingCommand("presented-token")))
+                .isInstanceOfSatisfying(ApiOperationException.class, exception -> {
+                    assertThat(exception.getStatusCode()).isEqualTo(500);
+                    assertThat(exception).hasMessage("QA persisted state is unavailable");
+                    assertThat(exception.getMessage()).doesNotContain("provider-secret-not-json");
+                    assertThat(exception.getCause()).isNull();
+                });
+    }
+
+    @Test
+    void rejectsNonStringPersistedListElementsWithAFixedSafeFailure() {
+        QaAnswer answer = answer(300L, "COMPLETED");
+        answer.setActionSteps("[1]");
+        stubExistingDuplicate(answer);
+
+        assertThatThrownBy(() -> service.prepare(existingCommand("presented-token")))
+                .isInstanceOfSatisfying(ApiOperationException.class, exception -> {
+                    assertThat(exception.getStatusCode()).isEqualTo(500);
+                    assertThat(exception).hasMessage("QA persisted state is unavailable");
+                    assertThat(exception.getCause()).isNull();
+                });
+    }
+
+    @Test
+    void rejectsPersistedCitationWithoutARequiredScoreWithAFixedSafeFailure() {
+        QaAnswer answer = answer(300L, "COMPLETED");
+        stubExistingDuplicate(answer);
+        QaAnswerClaim claim = claim(500L, 300L);
+        when(claimMapper.selectList(any())).thenReturn(List.of(claim));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation(500L, 1, 11L, 22L, null)));
+
+        assertThatThrownBy(() -> service.prepare(existingCommand("presented-token")))
+                .isInstanceOfSatisfying(ApiOperationException.class, exception -> {
+                    assertThat(exception.getStatusCode()).isEqualTo(500);
+                    assertThat(exception).hasMessage("QA persisted state is unavailable");
+                    assertThat(exception.getCause()).isNull();
+                });
+    }
+
+    @Test
+    void mapperAnnotationsLockTheSessionButNotTheMaximumSequenceAggregate() throws Exception {
+        var sessionSelect = QaSessionMapper.class
+                .getMethod("selectByPublicIdForUpdate", String.class)
+                .getAnnotation(org.apache.ibatis.annotations.Select.class);
+        var maxSequenceSelect = QaMessageMapper.class
+                .getMethod("selectMaxSequence", long.class)
+                .getAnnotation(org.apache.ibatis.annotations.Select.class);
+
+        assertThat(String.join(" ", sessionSelect.value()).toUpperCase()).contains("FOR UPDATE");
+        assertThat(String.join(" ", maxSequenceSelect.value()).toUpperCase()).doesNotContain("FOR UPDATE");
+    }
     @Test
     void locksTheSessionBeforeReadingItsMaximumSequence() {
         QaSession session = activeSession();
@@ -267,7 +366,10 @@ class QaAskPreparationServiceTest {
         QaAskPreparation preparation = service.prepare(existingCommand("presented-token"));
 
         assertThat(preparation.disposition()).isEqualTo(QaAskPreparation.Disposition.NEW);
-        verify(transactionTemplate, times(2)).execute(any());
+        assertThat(transactionManager.begins).hasSize(2);
+        assertThat(transactionManager.rollbacks).containsExactly(transactionManager.begins.get(0));
+        assertThat(transactionManager.commits).containsExactly(transactionManager.begins.get(1));
+        assertThat(transactionManager.begins.get(0)).isNotSameAs(transactionManager.begins.get(1));
         verify(messageMapper, times(4)).insert(any(QaMessage.class));
     }
 
@@ -282,7 +384,9 @@ class QaAskPreparationServiceTest {
 
         assertThatThrownBy(() -> service.prepare(existingCommand("presented-token")))
                 .isInstanceOf(DataAccessResourceFailureException.class);
-        verify(transactionTemplate).execute(any());
+        assertThat(transactionManager.begins).hasSize(1);
+        assertThat(transactionManager.rollbacks).containsExactly(transactionManager.begins.get(0));
+        assertThat(transactionManager.commits).isEmpty();
     }
 
     @Test
@@ -310,7 +414,9 @@ class QaAskPreparationServiceTest {
 
         assertThatThrownBy(() -> service.prepare(existingCommand("presented-token")))
                 .isInstanceOf(DuplicateKeyException.class);
-        verify(transactionTemplate, times(2)).execute(any());
+        assertThat(transactionManager.begins).hasSize(2);
+        assertThat(transactionManager.rollbacks).containsExactlyElementsOf(transactionManager.begins);
+        assertThat(transactionManager.commits).isEmpty();
     }
 
     @Test
@@ -393,6 +499,70 @@ class QaAskPreparationServiceTest {
         return run;
     }
 
+    private void stubExistingDuplicate(QaAnswer answer) {
+        QaSession session = activeSession();
+        when(sessionMapper.selectByPublicIdForUpdate(SESSION_ID)).thenReturn(session);
+        when(tokenService.matches("presented-token", session.getAccessTokenHash())).thenReturn(true);
+        when(messageMapper.selectIdempotentQuestion(10L, "request-1")).thenReturn(questionMessage(100L));
+        when(messageMapper.selectById(101L)).thenReturn(assistantMessage(101L));
+        when(answerMapper.selectOne(any())).thenReturn(answer);
+        when(generationRunMapper.selectOne(any())).thenReturn(run(400L, "SUCCEEDED"));
+    }
+
+    private QaAnswerClaim claim(long id, long answerId) {
+        QaAnswerClaim claim = new QaAnswerClaim();
+        claim.setId(id);
+        claim.setAnswerId(answerId);
+        claim.setClaimNo(1);
+        claim.setClaimType("CONCLUSION");
+        claim.setClaimText("persisted claim");
+        claim.setSupportStatus("SUPPORTED");
+        return claim;
+    }
+
+    private QaAnswerCitation citation(
+            long claimId,
+            int citationNo,
+            long chunkRefId,
+            long documentVersionId,
+            BigDecimal relevanceScore) {
+        QaAnswerCitation citation = new QaAnswerCitation();
+        citation.setClaimId(claimId);
+        citation.setCitationNo(citationNo);
+        citation.setChunkRefId(chunkRefId);
+        citation.setDocumentVersionId(documentVersionId);
+        citation.setSourceTitleSnapshot("source title");
+        citation.setSourceLabelSnapshot("source label");
+        citation.setSectionSnapshot("section");
+        citation.setArticleNoSnapshot("article");
+        citation.setQuoteSnapshot("trusted quote");
+        citation.setSourceUrlSnapshot("https://example.test/law");
+        citation.setRelevanceScore(relevanceScore);
+        return citation;
+    }
+
+    private static final class RecordingTransactionManager implements PlatformTransactionManager {
+        private final List<TransactionStatus> begins = new ArrayList<>();
+        private final List<TransactionStatus> commits = new ArrayList<>();
+        private final List<TransactionStatus> rollbacks = new ArrayList<>();
+
+        @Override
+        public TransactionStatus getTransaction(TransactionDefinition definition) {
+            TransactionStatus status = new SimpleTransactionStatus();
+            begins.add(status);
+            return status;
+        }
+
+        @Override
+        public void commit(TransactionStatus status) {
+            commits.add(status);
+        }
+
+        @Override
+        public void rollback(TransactionStatus status) {
+            rollbacks.add(status);
+        }
+    }
     private org.mockito.stubbing.Answer<Integer> assignIds() {
         AtomicLong ids = new AtomicLong(10L);
         return invocation -> {
