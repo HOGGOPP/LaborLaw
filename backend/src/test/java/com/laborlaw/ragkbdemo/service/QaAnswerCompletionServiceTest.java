@@ -49,6 +49,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -125,6 +126,32 @@ class QaAnswerCompletionServiceTest {
         assertThat(result.citations()).extracting(c -> c.chunkRefId()).containsExactly(11L, 11L, 12L);
     }
 
+    @Test
+    void rejectsUngroundedCompletionBeforeAnyWrite() {
+        RagRetrievalHit trusted = hit(11L, 21L, 0.91, "trusted quote");
+        RagRetrievalHit untrusted = hit(99L, 199L, 0.71, "untrusted quote");
+        EvidenceContext evidence = context(trusted);
+        List<StructuredLegalAnswer> invalidAnswers = List.of(
+                new StructuredLegalAnswer("empty", List.of(), List.of(), List.of(), List.of(), "ignored"),
+                new StructuredLegalAnswer("procedure", List.of(new StructuredLegalAnswer.Claim(
+                        1, StructuredLegalAnswer.ClaimType.PROCEDURE, "step", List.of(trusted))),
+                        List.of(), List.of(), List.of(), "ignored"),
+                new StructuredLegalAnswer("uncited", List.of(new StructuredLegalAnswer.Claim(
+                        1, StructuredLegalAnswer.ClaimType.CONCLUSION, "claim", List.of())),
+                        List.of(), List.of(), List.of(), "ignored"),
+                new StructuredLegalAnswer("untrusted", List.of(new StructuredLegalAnswer.Claim(
+                        1, StructuredLegalAnswer.ClaimType.CONCLUSION, "claim", List.of(untrusted))),
+                        List.of(), List.of(), List.of(), "ignored"));
+
+        for (StructuredLegalAnswer invalid : invalidAnswers) {
+            assertThatThrownBy(() -> service.complete(preparation(), invalid, evidence,
+                    new ChatGenerationResponse("raw", "model", "stop", 1, 1), Duration.ofMillis(1)))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("QA terminal persistence failed");
+        }
+
+        verifyNoInteractions(messageMapper, answerMapper, claimMapper, citationMapper, runMapper);
+    }
     @Test
     void persistsFixedSafeTerminalContentForInsufficientRefusedAndFailedOutcomes() {
         var insufficient = service.insufficient(preparation());

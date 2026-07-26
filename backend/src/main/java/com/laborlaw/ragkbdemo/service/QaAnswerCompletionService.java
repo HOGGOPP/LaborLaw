@@ -97,7 +97,13 @@ public class QaAnswerCompletionService {
         require(context, "evidenceContext");
         require(response, "response");
         LocalDateTime finishedAt = LocalDateTime.now();
-        Map<EvidenceKey, EvidenceContext.Block> trustedEvidence = trustedEvidence(context);
+        Map<EvidenceKey, EvidenceContext.Block> trustedEvidence;
+        try {
+            trustedEvidence = trustedEvidence(context);
+            validateGroundedCompletion(structured, trustedEvidence);
+        } catch (RuntimeException ignored) {
+            throw persistenceFailure();
+        }
         List<QaAskCitation> resultCitations = new ArrayList<>();
         int deterministicClaims = 0;
         int supportedDeterministicClaims = 0;
@@ -262,6 +268,24 @@ public class QaAnswerCompletionService {
         return trusted;
     }
 
+    private void validateGroundedCompletion(StructuredLegalAnswer structured,
+            Map<EvidenceKey, EvidenceContext.Block> trustedEvidence) {
+        boolean hasConclusion = false;
+        for (StructuredLegalAnswer.Claim claim : structured.claims()) {
+            if (claim.claimType() == StructuredLegalAnswer.ClaimType.CONCLUSION) {
+                hasConclusion = true;
+                if (claim.citations().isEmpty()) throw persistenceFailure();
+            }
+            for (RagRetrievalHit citation : claim.citations()) {
+                if (!trustedEvidence.containsKey(EvidenceKey.of(citation))) throw persistenceFailure();
+            }
+        }
+        if (!hasConclusion) throw persistenceFailure();
+    }
+
+    private IllegalStateException persistenceFailure() {
+        return new IllegalStateException(PERSISTENCE_FAILURE);
+    }
     private String renderAssistant(StructuredLegalAnswer answer) {
         StringBuilder content = new StringBuilder(answer.conclusionSummary());
         appendList(content, "Action steps", answer.actionSteps());
