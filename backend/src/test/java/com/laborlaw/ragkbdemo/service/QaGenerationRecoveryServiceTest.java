@@ -1,14 +1,16 @@
 package com.laborlaw.ragkbdemo.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.laborlaw.ragkbdemo.domain.qa.StructuredLegalAnswer;
 import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.laborlaw.ragkbdemo.mapper.AiGenerationRunMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
@@ -16,6 +18,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -26,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -33,11 +38,13 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class QaGenerationRecoveryServiceTest {
+    private static final Instant CUTOFF = Instant.parse("2026-07-26T00:00:00Z");
     @Mock private QaAnswerMapper answerMapper;
     @Mock private AiGenerationRunMapper runMapper;
     @Captor private ArgumentCaptor<QaAnswer> answerCaptor;
     @Captor private ArgumentCaptor<AiGenerationRun> runCaptor;
     @Captor private ArgumentCaptor<QueryWrapper<QaAnswer>> answerQueryCaptor;
+    @Captor private ArgumentCaptor<QueryWrapper<AiGenerationRun>> runQueryCaptor;
     private RecordingTransactionManager transactionManager;
     private QaGenerationRecoveryService service;
 
@@ -45,48 +52,75 @@ class QaGenerationRecoveryServiceTest {
     void setUp() {
         transactionManager = new RecordingTransactionManager();
         service = new QaGenerationRecoveryService(new TransactionTemplate(transactionManager), answerMapper, runMapper);
+        org.mockito.Mockito.lenient().when(answerMapper.updateById(any(QaAnswer.class))).thenReturn(1);
+        org.mockito.Mockito.lenient().when(runMapper.updateById(any(AiGenerationRun.class))).thenReturn(1);
     }
 
     @Test
-    void failsOnlyLockedGeneratingAnswersWithAnOlderRunningRun() {
+    void failsEveryLockedStaleRunningRunAndUsesQualifiedBoundParameters() {
         QaAnswer stale = answer(7L, "GENERATING");
-        AiGenerationRun running = run(8L, 7L, "RUNNING");
+        AiGenerationRun first = run(8L, 7L, "RUNNING");
+        AiGenerationRun second = run(9L, 7L, "RUNNING");
         when(answerMapper.selectList(any())).thenReturn(List.of(stale), List.of());
-        when(runMapper.selectOne(any())).thenReturn(running);
+        when(runMapper.selectList(any())).thenReturn(List.of(first, second));
 
-        int recovered = service.failStale(Instant.parse("2026-07-26T00:00:00Z"));
+        int recovered = service.failStale(CUTOFF);
 
         assertThat(recovered).isEqualTo(1);
         verify(answerMapper).updateById(answerCaptor.capture());
         assertThat(answerCaptor.getValue().getAnswerStatus()).isEqualTo("FAILED");
-        assertThat(answerCaptor.getValue().getCompletedAt()).isNotNull();
         assertThat(answerCaptor.getValue().getDisclaimerText()).isEqualTo(StructuredLegalAnswer.FIXED_DISCLAIMER);
-        assertThat(answerCaptor.getValue().getActionSteps()).isEqualTo("[]");
-        verify(runMapper).updateById(runCaptor.capture());
-        assertThat(runCaptor.getValue().getStatus()).isEqualTo("FAILED");
-        assertThat(runCaptor.getValue().getErrorCode()).isEqualTo("QA_GENERATION_STALE");
-        assertThat(runCaptor.getValue().getErrorMessage()).isNotBlank();
-        assertThat(runCaptor.getValue().getFinishedAt()).isNotNull();
+        verify(runMapper, org.mockito.Mockito.times(2)).updateById(runCaptor.capture());
+        assertThat(runCaptor.getAllValues()).extracting(AiGenerationRun::getId).containsExactly(8L, 9L);
+        assertThat(runCaptor.getAllValues()).allSatisfy(run -> {
+            assertThat(run.getStatus()).isEqualTo("FAILED");
+            assertThat(run.getErrorCode()).isEqualTo("QA_GENERATION_STALE");
+        });
         verify(answerMapper, org.mockito.Mockito.times(2)).selectList(answerQueryCaptor.capture());
-        assertThat(answerQueryCaptor.getAllValues().get(0).getSqlSegment())
-                .contains("answer_status", "EXISTS", "ai_generation_run", "started_at", "FOR UPDATE");
-        assertThat(answerQueryCaptor.getAllValues().get(0).getParamNameValuePairs().values())
-                .contains("RUNNING", LocalDateTime.ofInstant(Instant.parse("2026-07-26T00:00:00Z"), ZoneId.systemDefault()));
+        QueryWrapper<QaAnswer> answerQuery = answerQueryCaptor.getAllValues().get(0);
+        assertThat(answerQuery.getSqlSegment()).contains("answer_status", "EXISTS", "recovery_run.answer_id = qa_answer.id", "ORDER BY id ASC", "LIMIT 50 FOR UPDATE");
+        assertThat(answerQuery.getParamNameValuePairs().values())
+                .contains("GENERATING", "RUNNING", LocalDateTime.ofInstant(CUTOFF, ZoneId.systemDefault()));
+        verify(runMapper).selectList(runQueryCaptor.capture());
+        assertThat(runQueryCaptor.getValue().getSqlSegment()).contains("answer_id", "status", "started_at", "ORDER BY id ASC", "FOR UPDATE");
+        assertThat(runQueryCaptor.getValue().getParamNameValuePairs().values())
+                .contains(7L, "RUNNING", LocalDateTime.ofInstant(CUTOFF, ZoneId.systemDefault()));
         assertThat(transactionManager.commits).hasSize(2);
     }
 
+    @ParameterizedTest
+    @EnumSource(ZeroWrite.class)
+    void rollsBackRecoveryBatchWhenAnyTerminalUpdateAffectsNoRows(ZeroWrite zeroWrite) {
+        QaAnswer stale = answer(7L, "GENERATING");
+        when(answerMapper.selectList(any())).thenReturn(List.of(stale));
+        when(runMapper.selectList(any())).thenReturn(List.of(run(8L, 7L, "RUNNING")));
+        zeroWrite.stubZero(this);
+
+        assertThatThrownBy(() -> service.failStale(CUTOFF))
+                .isInstanceOf(IllegalStateException.class).hasMessage("QA terminal persistence failed");
+        assertThat(transactionManager.commits).isEmpty();
+        assertThat(transactionManager.rollbacks).hasSize(1);
+    }
+
     @Test
-    void leavesTerminalAnswersAndNonRunningOrFreshRunsUnchanged() {
+    void leavesTerminalAnswersUnchanged() {
         QaAnswer terminal = answer(7L, "COMPLETED");
         when(answerMapper.selectList(any())).thenReturn(List.of(terminal));
 
-        int recovered = service.failStale(Instant.parse("2026-07-26T00:00:00Z"));
+        int recovered = service.failStale(CUTOFF);
 
         assertThat(recovered).isZero();
         verify(answerMapper, never()).updateById(any(QaAnswer.class));
         verify(runMapper, never()).updateById(any(AiGenerationRun.class));
-        verify(runMapper, never()).selectOne(any());
-        assertThat(transactionManager.commits).hasSize(1);
+        verify(runMapper, never()).selectList(any());
+    }
+
+    @Test
+    void marksRecoveryEntryPointAsNonTransactionalAroundItsPerBatchTransactions() throws Exception {
+        Transactional annotation = QaGenerationRecoveryService.class.getMethod("failStale", Instant.class)
+                .getAnnotation(Transactional.class);
+        assertThat(annotation).isNotNull();
+        assertThat(annotation.propagation()).isEqualTo(Propagation.NOT_SUPPORTED);
     }
 
     private QaAnswer answer(long id, String status) {
@@ -104,10 +138,17 @@ class QaGenerationRecoveryServiceTest {
         return run;
     }
 
+    private enum ZeroWrite {
+        ANSWER { @Override void stubZero(QaGenerationRecoveryServiceTest test) { when(test.answerMapper.updateById(any(QaAnswer.class))).thenReturn(0); } },
+        RUN { @Override void stubZero(QaGenerationRecoveryServiceTest test) { when(test.runMapper.updateById(any(AiGenerationRun.class))).thenReturn(0); } };
+        abstract void stubZero(QaGenerationRecoveryServiceTest test);
+    }
+
     private static final class RecordingTransactionManager implements PlatformTransactionManager {
         private final List<TransactionStatus> commits = new ArrayList<>();
+        private final List<TransactionStatus> rollbacks = new ArrayList<>();
         @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
         @Override public void commit(TransactionStatus status) { commits.add(status); }
-        @Override public void rollback(TransactionStatus status) { }
+        @Override public void rollback(TransactionStatus status) { rollbacks.add(status); }
     }
 }

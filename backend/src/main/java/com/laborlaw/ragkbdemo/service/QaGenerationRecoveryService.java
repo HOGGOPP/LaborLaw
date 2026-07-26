@@ -48,24 +48,29 @@ public class QaGenerationRecoveryService {
         }
     }
 
+    private void requireOne(int affectedRows) {
+        if (affectedRows != 1) throw new IllegalStateException("QA terminal persistence failed");
+    }
+
     private int failOneBatch(Instant cutoff) {
         LocalDateTime cutoffTime = LocalDateTime.ofInstant(cutoff, ZoneId.systemDefault());
         List<QaAnswer> generating = answerMapper.selectList(new QueryWrapper<QaAnswer>()
                 .eq("answer_status", "GENERATING")
                 .apply("EXISTS (SELECT 1 FROM ai_generation_run recovery_run "
-                        + "WHERE recovery_run.answer_id = id AND recovery_run.status = {0} "
+                        + "WHERE recovery_run.answer_id = qa_answer.id AND recovery_run.status = {0} "
                         + "AND recovery_run.started_at < {1})", "RUNNING", cutoffTime)
                 .orderByAsc("id")
                 .last("LIMIT " + BATCH_SIZE + " FOR UPDATE"));
         int recovered = 0;
         for (QaAnswer answer : generating == null ? List.<QaAnswer>of() : generating) {
             if (answer == null || answer.getId() == null || !"GENERATING".equals(answer.getAnswerStatus())) continue;
-            AiGenerationRun run = runMapper.selectOne(new QueryWrapper<AiGenerationRun>()
+            List<AiGenerationRun> staleRuns = runMapper.selectList(new QueryWrapper<AiGenerationRun>()
                     .eq("answer_id", answer.getId())
                     .eq("status", "RUNNING")
                     .lt("started_at", cutoffTime)
-                    .last("LIMIT 1 FOR UPDATE"));
-            if (run == null || run.getId() == null) continue;
+                    .orderByAsc("id")
+                    .last("FOR UPDATE"));
+            if (staleRuns == null || staleRuns.isEmpty()) continue;
             LocalDateTime finishedAt = LocalDateTime.now();
             answer.setAnswerStatus("FAILED");
             answer.setConclusionSummary(STALE_MESSAGE);
@@ -75,12 +80,17 @@ public class QaGenerationRecoveryService {
             answer.setDisclaimerText(StructuredLegalAnswer.FIXED_DISCLAIMER);
             answer.setRefusalCode(STALE_CODE);
             answer.setCompletedAt(finishedAt);
-            answerMapper.updateById(answer);
-            run.setStatus("FAILED");
-            run.setErrorCode(STALE_CODE);
-            run.setErrorMessage(STALE_MESSAGE);
-            run.setFinishedAt(finishedAt);
-            runMapper.updateById(run);
+            requireOne(answerMapper.updateById(answer));
+            for (AiGenerationRun run : staleRuns) {
+                if (run == null || run.getId() == null) {
+                    throw new IllegalStateException("QA terminal persistence failed");
+                }
+                run.setStatus("FAILED");
+                run.setErrorCode(STALE_CODE);
+                run.setErrorMessage(STALE_MESSAGE);
+                run.setFinishedAt(finishedAt);
+                requireOne(runMapper.updateById(run));
+            }
             recovered++;
         }
         return recovered;

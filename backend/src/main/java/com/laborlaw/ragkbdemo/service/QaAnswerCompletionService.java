@@ -41,6 +41,7 @@ public class QaAnswerCompletionService {
     static final String INSUFFICIENT_MESSAGE = "Insufficient trusted legal evidence is available to answer this question.";
     static final String REFUSED_MESSAGE = "This request cannot be answered.";
     static final String FAILED_MESSAGE = "The answer could not be completed safely.";
+    private static final String PERSISTENCE_FAILURE = "QA terminal persistence failed";
 
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
@@ -82,6 +83,7 @@ public class QaAnswerCompletionService {
 
     @Transactional
     public QaAskResult fail(QaAskPreparation preparation, QaAskDiagnostic diagnostic, int httpStatus) {
+        if (httpStatus < 400 || httpStatus > 599) throw new IllegalArgumentException("invalid QA failure status");
         if (diagnostic == null) throw new IllegalArgumentException("diagnostic must not be null");
         return inTransaction(() -> fixedTerminal(preparation, QaAnswerStatus.FAILED,
                 FAILED_MESSAGE, null, diagnostic));
@@ -107,7 +109,7 @@ public class QaAnswerCompletionService {
             persistedClaim.setClaimText(claim.claimText());
             persistedClaim.setSupportStatus("SUPPORTED");
             persistedClaim.setSortOrder(claim.claimNo());
-            claimMapper.insert(persistedClaim);
+            requireOne(claimMapper.insert(persistedClaim));
             requireId(persistedClaim.getId(), "claim id");
 
             boolean deterministic = claim.claimType() == StructuredLegalAnswer.ClaimType.CONCLUSION
@@ -120,7 +122,7 @@ public class QaAnswerCompletionService {
                 EvidenceContext.Block block = trustedEvidence.get(key);
                 if (block == null) throw new IllegalArgumentException("citation is not in trusted evidence context");
                 RagRetrievalHit trustedHit = block.hit();
-                citationMapper.insert(citation(persistedClaim.getId(), block.citationNo(), trustedHit));
+                requireOne(citationMapper.insert(citation(persistedClaim.getId(), block.citationNo(), trustedHit)));
                 resultCitations.add(resultCitation(block.citationNo(), trustedHit));
             }
             if (deterministic && !cited.isEmpty()) supportedDeterministicClaims++;
@@ -130,7 +132,7 @@ public class QaAnswerCompletionService {
         QaAnswer persistedAnswer = terminalAnswer(preparation.answerInternalId(), QaAnswerStatus.COMPLETED,
                 structured.conclusionSummary(), null, structured.actionSteps(), structured.evidenceChecklist(),
                 structured.cautions(), coverage(supportedDeterministicClaims, deterministicClaims), finishedAt);
-        answerMapper.updateById(persistedAnswer);
+        requireOne(answerMapper.updateById(persistedAnswer));
         updateSuccessfulRun(preparation.generationRunId(), context, response, elapsed, finishedAt);
         return new QaAskResult(preparation.sessionId(), preparation.issuedSessionToken(), preparation.answerId(),
                 QaAnswerStatus.COMPLETED, structured.conclusionSummary(), structured.actionSteps(),
@@ -145,7 +147,7 @@ public class QaAnswerCompletionService {
         updateAssistant(preparation.assistantMessageId(), message + "\n\n" + StructuredLegalAnswer.FIXED_DISCLAIMER);
         QaAnswer answer = terminalAnswer(preparation.answerInternalId(), status, message, refusalCode,
                 List.of(), List.of(), List.of(), null, finishedAt);
-        answerMapper.updateById(answer);
+        requireOne(answerMapper.updateById(answer));
         AiGenerationRun run = new AiGenerationRun();
         run.setId(preparation.generationRunId());
         run.setStatus(status == QaAnswerStatus.FAILED ? "FAILED" : "SUCCEEDED");
@@ -154,7 +156,7 @@ public class QaAnswerCompletionService {
             run.setErrorCode(diagnostic.name());
             run.setErrorMessage(FAILED_MESSAGE);
         }
-        runMapper.updateById(run);
+        requireOne(runMapper.updateById(run));
         return new QaAskResult(preparation.sessionId(), preparation.issuedSessionToken(), preparation.answerId(), status,
                 message, List.of(), List.of(), List.of(), StructuredLegalAnswer.FIXED_DISCLAIMER, List.of(),
                 diagnostic != null, diagnostic == null ? null : diagnostic.name());
@@ -197,7 +199,7 @@ public class QaAnswerCompletionService {
                 "chunkRefId", block.hit().chunkRefId(), "documentVersionId", block.hit().documentVersionId(),
                 "rank", block.citationNo(), "score", block.hit().score())).toList()));
         run.setFinishedAt(finishedAt);
-        runMapper.updateById(run);
+        requireOne(runMapper.updateById(run));
     }
 
     private QaAnswer terminalAnswer(long answerId, QaAnswerStatus status, String conclusion, String refusalCode,
@@ -244,7 +246,7 @@ public class QaAnswerCompletionService {
         QaMessage message = new QaMessage();
         message.setId(messageId);
         message.setContentRedacted(content);
-        messageMapper.updateById(message);
+        requireOne(messageMapper.updateById(message));
     }
 
     private BigDecimal coverage(int supported, int deterministic) {
@@ -257,7 +259,7 @@ public class QaAnswerCompletionService {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("QA terminal state cannot be serialized", exception);
+            throw new IllegalStateException(PERSISTENCE_FAILURE);
         }
     }
 
@@ -283,15 +285,19 @@ public class QaAnswerCompletionService {
             } catch (RuntimeException exception) {
                 throw exception;
             } catch (Exception exception) {
-                throw new IllegalStateException("QA terminal persistence failed", exception);
+                throw new IllegalStateException(PERSISTENCE_FAILURE);
             }
         });
-        if (result == null) throw new IllegalStateException("QA terminal persistence failed");
+        if (result == null) throw new IllegalStateException(PERSISTENCE_FAILURE);
         return result;
     }
 
+    private void requireOne(int affectedRows) {
+        if (affectedRows != 1) throw new IllegalStateException(PERSISTENCE_FAILURE);
+    }
+
     private void requireId(Long id, String name) {
-        if (id == null || id <= 0) throw new IllegalStateException(name + " is unavailable");
+        if (id == null || id <= 0) throw new IllegalStateException(PERSISTENCE_FAILURE);
     }
 
     private static <T> T require(T value, String name) {

@@ -22,6 +22,8 @@ import com.laborlaw.ragkbdemo.rag.retrieval.RagRetrievalHit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
@@ -45,6 +47,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class QaAnswerCompletionServiceTest {
@@ -72,6 +75,10 @@ class QaAnswerCompletionServiceTest {
             invocation.<QaAnswerClaim>getArgument(0).setId(ids.incrementAndGet());
             return 1;
         }).when(claimMapper).insert(any(QaAnswerClaim.class));
+        org.mockito.Mockito.lenient().when(citationMapper.insert(any(QaAnswerCitation.class))).thenReturn(1);
+        org.mockito.Mockito.lenient().when(messageMapper.updateById(any(QaMessage.class))).thenReturn(1);
+        org.mockito.Mockito.lenient().when(answerMapper.updateById(any(QaAnswer.class))).thenReturn(1);
+        org.mockito.Mockito.lenient().when(runMapper.updateById(any(AiGenerationRun.class))).thenReturn(1);
     }
 
     @Test
@@ -159,6 +166,44 @@ class QaAnswerCompletionServiceTest {
         assertThat(run.getFinishedAt()).isNotNull();
     }
 
+    @ParameterizedTest
+    @EnumSource(ZeroWrite.class)
+    void rollsBackWhenAnyCompletionWriteAffectsNoRows(ZeroWrite zeroWrite) {
+        RagRetrievalHit trusted = hit(11L, 21L, 0.91, "trusted quote");
+        StructuredLegalAnswer answer = new StructuredLegalAnswer("conclusion", List.of(
+                new StructuredLegalAnswer.Claim(1, StructuredLegalAnswer.ClaimType.CONCLUSION,
+                        "claim", List.of(trusted))), List.of(), List.of(), List.of(), "ignored");
+        zeroWrite.stubZero(this);
+
+        assertThatThrownBy(() -> service.complete(preparation(), answer, context(trusted),
+                new ChatGenerationResponse("raw", "model", "stop", 1, 1), Duration.ofMillis(1)))
+                .isInstanceOf(IllegalStateException.class).hasMessage("QA terminal persistence failed");
+        assertThat(transactionManager.commits).isEmpty();
+        assertThat(transactionManager.rollbacks).hasSize(1);
+    }
+
+    @Test
+    void rejectsHttpStatusOutsideThePublicHttpRange() {
+        assertThatThrownBy(() -> service.fail(preparation(), QaAskDiagnostic.CHAT_PROTOCOL_ERROR, 399))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("invalid QA failure status");
+        assertThatThrownBy(() -> service.fail(preparation(), QaAskDiagnostic.CHAT_PROTOCOL_ERROR, 600))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("invalid QA failure status");
+        service.fail(preparation(), QaAskDiagnostic.CHAT_PROTOCOL_ERROR, 400);
+        service.fail(preparation(), QaAskDiagnostic.CHAT_PROTOCOL_ERROR, 599);
+    }
+
+    @Test
+    void annotatesEveryPublicCompletionTerminalMethod() throws Exception {
+        assertThat(QaAnswerCompletionService.class.getMethod("complete", QaAskPreparation.class,
+                StructuredLegalAnswer.class, EvidenceContext.class, ChatGenerationResponse.class, Duration.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
+        assertThat(QaAnswerCompletionService.class.getMethod("insufficient", QaAskPreparation.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
+        assertThat(QaAnswerCompletionService.class.getMethod("refused", QaAskPreparation.class, String.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
+        assertThat(QaAnswerCompletionService.class.getMethod("fail", QaAskPreparation.class,
+                QaAskDiagnostic.class, int.class).isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
+    }
     private QaAskPreparation preparation() {
         return new QaAskPreparation(1L, "01K00000000000000000000000", "issued-token", 2L, 3L,
                 4L, "01K10000000000000000000000", 5L, 6L, "template", "redacted question",
@@ -184,5 +229,13 @@ class QaAnswerCompletionServiceTest {
         @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
         @Override public void commit(TransactionStatus status) { commits.add(status); }
         @Override public void rollback(TransactionStatus status) { rollbacks.add(status); }
+    }
+    private enum ZeroWrite {
+        CLAIM { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.claimMapper.insert(any(QaAnswerClaim.class))).thenReturn(0); } },
+        CITATION { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.citationMapper.insert(any(QaAnswerCitation.class))).thenReturn(0); } },
+        ASSISTANT { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.messageMapper.updateById(any(QaMessage.class))).thenReturn(0); } },
+        ANSWER { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.answerMapper.updateById(any(QaAnswer.class))).thenReturn(0); } },
+        RUN { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.runMapper.updateById(any(AiGenerationRun.class))).thenReturn(0); } };
+        abstract void stubZero(QaAnswerCompletionServiceTest test);
     }
 }
