@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Calendar, Clock, DocumentCopy, RefreshRight } from '@element-plus/icons-vue'
 import { getQaSessionHistory, normalizeQaHistoryPage } from '../api/qaHistory'
 import { clearQaSession, loadQaSession } from '../qa/sessionStore'
@@ -13,6 +13,18 @@ const viewState = ref(session.value ? 'ready' : 'no-session')
 const pagination = reactive({ pageNo: 1, pageSize: 10, total: 0, pages: 0 })
 
 const hasRows = computed(() => rows.value.length > 0)
+let requestGeneration = 0
+let disposed = false
+
+function isSameSession(first, second) {
+  if (!first || !second) return first === second
+  return first.sessionId === second.sessionId
+    && first.sessionToken === second.sessionToken
+}
+
+function isCurrent(requestGenerationAtStart) {
+  return !disposed && requestGenerationAtStart === requestGeneration
+}
 
 function errorStatus(error) {
   return error?.response?.status ?? error?.responseStatus
@@ -59,10 +71,14 @@ function formatDateTime(value) {
 }
 
 async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pageSize) {
-  const currentSession = session.value
-  if (!currentSession) {
-    rows.value = []
-    viewState.value = 'no-session'
+  const requestGenerationAtStart = ++requestGeneration
+  const capturedSession = session.value
+  if (!capturedSession) {
+    if (isCurrent(requestGenerationAtStart)) {
+      rows.value = []
+      loading.value = false
+      viewState.value = 'no-session'
+    }
     return
   }
 
@@ -70,19 +86,30 @@ async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pag
   viewState.value = 'ready'
   try {
     const page = normalizeQaHistoryPage(await getQaSessionHistory(
-      currentSession.sessionId,
-      currentSession.sessionToken,
+      capturedSession.sessionId,
+      capturedSession.sessionToken,
       { pageNo, pageSize }
     ))
+    if (!isCurrent(requestGenerationAtStart)) return
+
     rows.value = page.records
     pagination.pageNo = page.current
     pagination.pageSize = page.size
     pagination.total = page.total
     pagination.pages = page.pages
   } catch (error) {
+    if (!isCurrent(requestGenerationAtStart)) return
+
+    const storedSession = loadQaSession()
+    const authFailure = errorStatus(error) === 401 || errorStatus(error) === 403
+    if (authFailure && !isSameSession(capturedSession, storedSession)) {
+      session.value = storedSession
+      return
+    }
+
     rows.value = []
     pagination.total = 0
-    if (errorStatus(error) === 401 || errorStatus(error) === 403) {
+    if (authFailure) {
       clearQaSession()
       session.value = null
       viewState.value = 'expired'
@@ -90,13 +117,15 @@ async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pag
       viewState.value = 'failed'
     }
   } finally {
-    loading.value = false
+    if (isCurrent(requestGenerationAtStart)) loading.value = false
   }
 }
 
 function retryHistory() {
-  session.value = loadQaSession()
-  loadHistory()
+  const storedSession = loadQaSession()
+  const sessionChanged = !isSameSession(session.value, storedSession)
+  session.value = storedSession
+  return loadHistory(sessionChanged ? 1 : pagination.pageNo, pagination.pageSize)
 }
 
 function openConsult() {
@@ -104,6 +133,10 @@ function openConsult() {
 }
 
 onMounted(() => loadHistory())
+onUnmounted(() => {
+  disposed = true
+  requestGeneration += 1
+})
 </script>
 
 <template>
@@ -125,7 +158,16 @@ onMounted(() => loadHistory())
         data-testid="qa-history-empty"
       >
         <p>先到智能咨询提出一个具体问题，回答和引用依据会自动保存在当前会话中。</p>
-        <el-button type="primary" @click="openConsult">发起智能咨询</el-button>
+        <div class="qa-history-empty-actions">
+          <el-button
+            data-testid="qa-history-discover"
+            :icon="RefreshRight"
+            @click="retryHistory"
+          >
+            检查已有会话
+          </el-button>
+          <el-button type="primary" @click="openConsult">发起智能咨询</el-button>
+        </div>
       </el-empty>
     </section>
 
@@ -253,6 +295,7 @@ onMounted(() => loadHistory())
         v-model:page-size="pagination.pageSize"
         class="qa-history-pagination"
         :page-sizes="[10, 20, 50]"
+        :pager-count="5"
         :total="pagination.total"
         layout="total, sizes, prev, pager, next"
         background
