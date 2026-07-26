@@ -1,0 +1,264 @@
+$ErrorActionPreference = 'Stop'
+
+$script:ProjectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+$script:LocalRoot = [IO.Path]::GetFullPath((Join-Path $script:ProjectRoot '.local'))
+
+function Assert-UnderLocalRoot([string]$Path) {
+    $resolvedLocal = [IO.Path]::GetFullPath($script:LocalRoot)
+    $resolvedTarget = [IO.Path]::GetFullPath($Path)
+    if (-not $resolvedTarget.StartsWith(
+        $resolvedLocal + [IO.Path]::DirectorySeparatorChar,
+        [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Path is outside project .local: $resolvedTarget"
+    }
+    return $resolvedTarget
+}
+
+function Initialize-LocalRoot {
+    $resolved = [IO.Path]::GetFullPath($script:LocalRoot)
+    $expected = [IO.Path]::GetFullPath((Join-Path $script:ProjectRoot '.local'))
+    if (-not $resolved.Equals($expected, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing unexpected local root: $resolved"
+    }
+    [IO.Directory]::CreateDirectory($resolved) | Out-Null
+}
+
+function Ensure-LocalDirectory([string]$Path) {
+    $safePath = Assert-UnderLocalRoot $Path
+    [IO.Directory]::CreateDirectory($safePath) | Out-Null
+    return $safePath
+}
+
+function ConvertTo-PortablePath([string]$Path) {
+    return ([IO.Path]::GetFullPath($Path) -replace '\\', '/')
+}
+
+function Quote-CommandArgument([string]$Value) {
+    if ($Value.Contains('"')) {
+        throw 'Command arguments containing double quotes are not supported.'
+    }
+    return '"' + $Value + '"'
+}
+
+function Assert-RequiredEnvironment([string[]]$Names, [switch]$RejectPlaceholders) {
+    foreach ($name in $Names) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            throw "Required local environment value is empty: $name"
+        }
+        if ($RejectPlaceholders -and $value -match '(?i)(replace-with-|your-[a-z0-9-]*api-key)') {
+            throw "Replace the placeholder local environment value: $name"
+        }
+    }
+}
+
+function Import-LocalEnvironment([switch]$RejectPlaceholders) {
+    $environmentPath = Assert-UnderLocalRoot((Join-Path $script:LocalRoot 'dev.env.ps1'))
+    if (-not (Test-Path -LiteralPath $environmentPath -PathType Leaf)) {
+        throw ('Missing .local/dev.env.ps1. Run scripts/setup-local-deps.ps1 ' +
+            'and replace every placeholder before starting the stack.')
+    }
+    . $environmentPath
+    if ($RejectPlaceholders) {
+        Assert-RequiredEnvironment -RejectPlaceholders -Names @(
+            'DB_URL', 'DB_USERNAME', 'DB_PASSWORD', 'ADMIN_API_TOKEN',
+            'ZAI_API_KEY', 'RAG_AI_ELASTICSEARCH_URL', 'RAG_AI_KNOWLEDGE_INDEX',
+            'RAG_AI_EMBEDDING_BASE_URL', 'RAG_AI_EMBEDDING_API_KEY',
+            'RAG_AI_EMBEDDING_MODEL', 'RAG_AI_EMBEDDING_DIMENSION',
+            'RAG_AI_CHAT_BASE_URL', 'RAG_AI_CHAT_API_KEY', 'RAG_AI_CHAT_MODEL',
+            'LOCAL_KNOWLEDGE_DATA_DIR', 'VITE_API_BASE_URL',
+            'VITE_ADMIN_API_TOKEN'
+        )
+    }
+}
+
+function Test-TcpPort([string]$HostName, [int]$Port) {
+    $client = New-Object Net.Sockets.TcpClient
+    try {
+        $result = $client.BeginConnect($HostName, $Port, $null, $null)
+        if (-not $result.AsyncWaitHandle.WaitOne(500)) { return $false }
+        $client.EndConnect($result)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Wait-TcpPort(
+    [string]$HostName, [int]$Port, [int]$TimeoutSeconds) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        $client = [Net.Sockets.TcpClient]::new()
+        try {
+            $client.Connect($HostName, $Port)
+            return
+        } catch {
+            Start-Sleep -Milliseconds 500
+        } finally {
+            $client.Dispose()
+        }
+    } while ((Get-Date) -lt $deadline)
+    throw "Timed out waiting for ${HostName}:$Port"
+}
+
+function Wait-HttpEndpoint([string]$Uri, [int]$TimeoutSeconds, [int]$RequestTimeoutSeconds = 5) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $Uri -TimeoutSec $RequestTimeoutSeconds
+            if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300) {
+                return $response
+            }
+        } catch {
+            Start-Sleep -Milliseconds 500
+        }
+    } while ((Get-Date) -lt $deadline)
+    throw "Timed out waiting for HTTP endpoint: $Uri"
+}
+
+function Assert-PortAvailable([string]$HostName, [int]$Port, [string]$Component) {
+    if (Test-TcpPort -HostName $HostName -Port $Port) {
+        throw ("$Component cannot start because ${HostName}:$Port is already " +
+            'in use by a process not verified by this project.')
+    }
+}
+
+function Get-PidRecordPath([string]$Name) {
+    $runDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'run'))
+    return Assert-UnderLocalRoot((Join-Path $runDirectory "$Name.json"))
+}
+
+function Get-ProcessIdentity([int]$ProcessId) {
+    $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if (-not $process) { return $null }
+    $cimProcess = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+    if (-not $cimProcess -or [string]::IsNullOrWhiteSpace($cimProcess.ExecutablePath) -or
+        [string]::IsNullOrWhiteSpace($cimProcess.CommandLine)) {
+        throw "Cannot verify process identity for PID $ProcessId."
+    }
+    return [pscustomobject]@{
+        Pid = $ProcessId
+        ExecutablePath = [IO.Path]::GetFullPath($cimProcess.ExecutablePath)
+        CommandLine = [string]$cimProcess.CommandLine
+        StartedAtUtc = $process.StartTime.ToUniversalTime().ToString('o')
+    }
+}
+
+function Write-PidRecord([string]$Name, [int]$ProcessId) {
+    $identity = $null
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $identity = Get-ProcessIdentity -ProcessId $ProcessId
+        if (-not $identity) { Start-Sleep -Milliseconds 100 }
+    } while (-not $identity -and (Get-Date) -lt $deadline)
+    if (-not $identity) { throw "Cannot record $Name because PID $ProcessId exited during startup." }
+    if ($identity.CommandLine.IndexOf($script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        throw ("Cannot record $Name because its command line does not contain " +
+            "this project root: $($identity.CommandLine)")
+    }
+    $record = [ordered]@{
+        Pid = $identity.Pid
+        ExecutablePath = $identity.ExecutablePath
+        CommandLine = $identity.CommandLine
+        ProjectRoot = $script:ProjectRoot
+        StartedAtUtc = $identity.StartedAtUtc
+    }
+    $recordPath = Get-PidRecordPath -Name $Name
+    $record | ConvertTo-Json | Set-Content -LiteralPath $recordPath -Encoding UTF8
+    return [pscustomobject]$record
+}
+
+function Read-PidRecord([string]$Name) {
+    $recordPath = Get-PidRecordPath -Name $Name
+    if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { return $null }
+    try {
+        $record = Get-Content -Raw -LiteralPath $recordPath | ConvertFrom-Json
+    } catch {
+        throw "Invalid PID metadata for ${Name}: $recordPath"
+    }
+    foreach ($field in @('Pid', 'ExecutablePath', 'CommandLine', 'ProjectRoot', 'StartedAtUtc')) {
+        if ($null -eq $record.$field -or [string]::IsNullOrWhiteSpace([string]$record.$field)) {
+            throw "Invalid PID metadata for $Name; missing $field."
+        }
+    }
+    if ([int]$record.Pid -le 0) { throw "Invalid PID metadata for $Name; PID must be positive." }
+    return $record
+}
+
+function Assert-ProcessMatchesRecord([string]$Name, [object]$Record) {
+    $identity = Get-ProcessIdentity -ProcessId ([int]$Record.Pid)
+    if (-not $identity) { return $null }
+    $currentExecutable = [IO.Path]::GetFullPath($identity.ExecutablePath)
+    $recordedExecutable = [IO.Path]::GetFullPath([string]$Record.ExecutablePath)
+    $currentCommandLine = [string]$identity.CommandLine
+    $recordedProjectRoot = [IO.Path]::GetFullPath([string]$Record.ProjectRoot)
+    $recordedStartTime = [string]$Record.StartedAtUtc
+    $matches = $currentExecutable.Equals($recordedExecutable, [StringComparison]::OrdinalIgnoreCase) -and
+        $recordedProjectRoot.Equals($script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        $currentCommandLine.Equals([string]$Record.CommandLine, [StringComparison]::Ordinal) -and
+        ($currentCommandLine.IndexOf($script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+        $identity.StartedAtUtc.Equals($recordedStartTime, [StringComparison]::Ordinal)
+    if (-not $matches) {
+        throw ("PID identity mismatch for $Name. Refusing to stop or replace " +
+            "PID $($Record.Pid).")
+    }
+    return $identity
+}
+
+function Test-TrackedProcess([string]$Name) {
+    $record = Read-PidRecord -Name $Name
+    if (-not $record) { return $false }
+    $identity = Assert-ProcessMatchesRecord -Name $Name -Record $record
+    if ($identity) { return $true }
+    $recordPath = Get-PidRecordPath -Name $Name
+    Remove-Item -LiteralPath $recordPath -Force
+    return $false
+}
+
+function Start-TrackedProcess(
+    [string]$Name,
+    [string]$FilePath,
+    [string[]]$ArgumentList,
+    [string]$WorkingDirectory,
+    [string]$StandardOutputPath,
+    [string]$StandardErrorPath
+) {
+    $safeOutput = Assert-UnderLocalRoot $StandardOutputPath
+    $safeError = Assert-UnderLocalRoot $StandardErrorPath
+    Ensure-LocalDirectory (Split-Path -Parent $safeOutput) | Out-Null
+    Ensure-LocalDirectory (Split-Path -Parent $safeError) | Out-Null
+    $process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList `
+        -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $safeOutput `
+        -RedirectStandardError $safeError -WindowStyle Hidden -PassThru
+    try {
+        Write-PidRecord -Name $Name -ProcessId $process.Id | Out-Null
+    } catch {
+        Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
+        throw
+    }
+    return $process
+}
+
+function Stop-VerifiedProcess([string]$Name) {
+    $record = Read-PidRecord -Name $Name
+    if (-not $record) {
+        Write-Output "$Name is not recorded as running."
+        return
+    }
+    $identity = Assert-ProcessMatchesRecord -Name $Name -Record $record
+    $recordPath = Get-PidRecordPath -Name $Name
+    if (-not $identity) {
+        Remove-Item -LiteralPath $recordPath -Force
+        Write-Output "Removed stale PID metadata for $Name."
+        return
+    }
+    Stop-Process -Id ([int]$record.Pid) -ErrorAction Stop
+    $process = Get-Process -Id ([int]$record.Pid) -ErrorAction SilentlyContinue
+    if ($process -and -not $process.WaitForExit(15000)) {
+        throw "Timed out stopping verified process $Name."
+    }
+    Remove-Item -LiteralPath $recordPath -Force
+    Write-Output "Stopped $Name (PID $($record.Pid))."
+}

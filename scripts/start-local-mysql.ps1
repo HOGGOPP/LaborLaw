@@ -1,28 +1,133 @@
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'local-stack-common.ps1')
 
-$projectRoot = Split-Path -Parent $PSScriptRoot
-$mysqlHome = Join-Path $projectRoot ".local/mysql/mysql-8.4.10-winx64"
-$mysqlIni = Join-Path $projectRoot ".local/mysql/my.ini"
-$logPath = Join-Path $projectRoot ".local/mysql/mysqld.log"
-$errPath = Join-Path $projectRoot ".local/mysql/mysqld.err.log"
-
-if (-not (Test-Path -LiteralPath (Join-Path $mysqlHome "bin/mysqld.exe"))) {
-    throw "MySQL executable not found. Expected: $mysqlHome"
+function Escape-MySqlLiteral([string]$Value) {
+    return $Value.Replace('\', '\\').Replace("'", "''")
+}
+function Invoke-MySqlStatement(
+    [string]$ClientPath, [string]$UserName, [string]$Password,
+    [string]$Sql, [string]$Database = '') {
+    $previousPassword = [Environment]::GetEnvironmentVariable('MYSQL_PWD', 'Process')
+    try {
+        if ([string]::IsNullOrEmpty($Password)) {
+            [Environment]::SetEnvironmentVariable('MYSQL_PWD', $null, 'Process')
+        } else {
+            [Environment]::SetEnvironmentVariable('MYSQL_PWD', $Password, 'Process')
+        }
+        $arguments = @('--protocol=TCP', '--host=127.0.0.1', '--port=3306',
+            "--user=$UserName", '--batch', '--skip-column-names', '--silent')
+        if (-not [string]::IsNullOrWhiteSpace($Database)) {
+            $arguments += "--database=$Database"
+        }
+        $Sql | & $ClientPath $arguments 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "MySQL statement failed for local account $UserName." }
+    } finally {
+        [Environment]::SetEnvironmentVariable('MYSQL_PWD', $previousPassword, 'Process')
+    }
+}
+function Wait-MySqlReady(
+    [string]$ClientPath, [string]$UserName, [string]$Password,
+    [int]$TimeoutSeconds, [string]$Database = '') {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        try {
+            Invoke-MySqlStatement -ClientPath $ClientPath -UserName $UserName `
+                -Password $Password -Sql 'SELECT 1;' -Database $Database
+            return
+        } catch { Start-Sleep -Milliseconds 500 }
+    } while ((Get-Date) -lt $deadline)
+    throw "Timed out waiting for MySQL SQL readiness as $UserName."
 }
 
-$existing = Get-NetTCPConnection -LocalPort 3306 -State Listen -ErrorAction SilentlyContinue
-if ($existing) {
-    Write-Output "MySQL port 3306 is already listening. PID(s): $($existing.OwningProcess -join ', ')"
-    exit 0
+Initialize-LocalRoot
+Import-LocalEnvironment
+Assert-RequiredEnvironment -RejectPlaceholders -Names @('DB_USERNAME', 'DB_PASSWORD')
+if ($env:DB_USERNAME -ne 'laborlaw_app') {
+    throw 'DB_USERNAME must be laborlaw_app for the portable local database.'
 }
+$mysqlHome = Assert-UnderLocalRoot((Join-Path $script:LocalRoot 'mysql/mysql-8.4.10-winx64'))
+$mysqld = Join-Path $mysqlHome 'bin/mysqld.exe'
+$mysqlClient = Join-Path $mysqlHome 'bin/mysql.exe'
+foreach ($executable in @($mysqld, $mysqlClient)) {
+    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+        throw "MySQL executable not found: $executable"
+    }
+}
+$mysqlDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'mysql'))
+$dataDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'mysql-data'))
+$logDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'logs/mysql'))
+$runDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'run'))
+$mysqlIni = Assert-UnderLocalRoot((Join-Path $mysqlDirectory 'my.ini'))
+$serverPidPath = Assert-UnderLocalRoot((Join-Path $runDirectory 'mysql-server.pid'))
+$errorLog = Assert-UnderLocalRoot((Join-Path $logDirectory 'mysqld.log'))
+$basedirValue = ConvertTo-PortablePath $mysqlHome
+$datadirValue = ConvertTo-PortablePath $dataDirectory
+$errorLogValue = ConvertTo-PortablePath $errorLog
+$serverPidValue = ConvertTo-PortablePath $serverPidPath
+@"
+[mysqld]
+basedir=$basedirValue
+datadir=$datadirValue
+log-error=$errorLogValue
+pid-file=$serverPidValue
+bind-address=127.0.0.1
+port=3306
+character-set-server=utf8mb4
+collation-server=utf8mb4_unicode_ci
+"@ | Set-Content -LiteralPath $mysqlIni -Encoding UTF8
 
-$process = Start-Process `
-    -FilePath (Join-Path $mysqlHome "bin/mysqld.exe") `
-    -ArgumentList @("--defaults-file=$mysqlIni") `
-    -WorkingDirectory (Join-Path $projectRoot ".local/mysql") `
-    -RedirectStandardOutput $logPath `
-    -RedirectStandardError $errPath `
-    -WindowStyle Hidden `
-    -PassThru
-
-Write-Output "Started local MySQL on port 3306. PID: $($process.Id)"
+$hasSystemTables = Test-Path -LiteralPath (Join-Path $dataDirectory 'mysql')
+$newDataDirectory = -not $hasSystemTables
+if ($newDataDirectory) {
+    $unexpectedFiles = @(Get-ChildItem -LiteralPath $dataDirectory -Force -ErrorAction Stop)
+    if ($unexpectedFiles.Count -gt 0) {
+        throw ('MySQL data directory has files but no system tables; refusing ' +
+            "to initialize over it: $dataDirectory")
+    }
+    $initializeOut = Assert-UnderLocalRoot((Join-Path $logDirectory 'initialize.out.log'))
+    $initializeError = Assert-UnderLocalRoot((Join-Path $logDirectory 'initialize.err.log'))
+    $initializeProcess = Start-Process -FilePath $mysqld -ArgumentList @(
+        "--defaults-file=$(Quote-CommandArgument $mysqlIni)", '--initialize-insecure') `
+        -WorkingDirectory $mysqlDirectory -RedirectStandardOutput $initializeOut `
+        -RedirectStandardError $initializeError -WindowStyle Hidden -Wait -PassThru
+    if ($initializeProcess.ExitCode -ne 0) {
+        throw ('MySQL initialization failed. Inspect the project-local logs ' + "under $logDirectory.")
+    }
+}
+if (Test-TrackedProcess -Name 'mysql') {
+    Wait-MySqlReady -ClientPath $mysqlClient -UserName $env:DB_USERNAME `
+        -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' -TimeoutSeconds 30
+    Write-Output 'Project-local MySQL is already running.'
+    return
+}
+Assert-PortAvailable -HostName '127.0.0.1' -Port 3306 -Component 'MySQL'
+$standardOutput = Assert-UnderLocalRoot((Join-Path $logDirectory 'mysqld.out.log'))
+$standardError = Assert-UnderLocalRoot((Join-Path $logDirectory 'mysqld.err.log'))
+Start-TrackedProcess -Name 'mysql' -FilePath $mysqld -ArgumentList @(
+    "--defaults-file=$(Quote-CommandArgument $mysqlIni)") `
+    -WorkingDirectory $mysqlDirectory -StandardOutputPath $standardOutput `
+    -StandardErrorPath $standardError | Out-Null
+Wait-TcpPort -HostName '127.0.0.1' -Port 3306 -TimeoutSeconds 60
+$configuredMarker = Assert-UnderLocalRoot((Join-Path $mysqlDirectory '.project-account-configured'))
+$rootPassword = $env:DB_PASSWORD
+if ($newDataDirectory -or -not (Test-Path -LiteralPath $configuredMarker -PathType Leaf)) {
+    $rootPassword = ''
+}
+Wait-MySqlReady -ClientPath $mysqlClient -UserName 'root' `
+    -Password $rootPassword -TimeoutSeconds 60
+$escapedPassword = Escape-MySqlLiteral $env:DB_PASSWORD
+$accountSql = @(
+    'CREATE DATABASE IF NOT EXISTS `legal_contract_assistant` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;',
+    "CREATE USER IF NOT EXISTS 'laborlaw_app'@'localhost' IDENTIFIED BY '__LOCAL_PASSWORD__';",
+    "ALTER USER 'laborlaw_app'@'localhost' IDENTIFIED BY '__LOCAL_PASSWORD__';",
+    "REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'laborlaw_app'@'localhost';",
+    'GRANT ALL PRIVILEGES ON `legal_contract_assistant`.* TO ''laborlaw_app''@''localhost'';',
+    "ALTER USER 'root'@'localhost' IDENTIFIED BY '__LOCAL_PASSWORD__';"
+) -join [Environment]::NewLine
+$accountSql = $accountSql.Replace('__LOCAL_PASSWORD__', $escapedPassword)
+Invoke-MySqlStatement -ClientPath $mysqlClient -UserName 'root' `
+    -Password $rootPassword -Sql $accountSql
+'configured' | Set-Content -LiteralPath $configuredMarker -Encoding ASCII
+Wait-MySqlReady -ClientPath $mysqlClient -UserName $env:DB_USERNAME `
+    -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' -TimeoutSeconds 30
+Write-Output 'Started project-local MySQL on 127.0.0.1:3306.'

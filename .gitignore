@@ -23,6 +23,7 @@ frontend/.env.local
 .npm-cache/
 .npm-global/
 .lark-auth/
+.local/
 
 # IDE and operating system files
 .idea/
