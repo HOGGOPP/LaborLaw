@@ -13,4 +13,7 @@ public class QaAskRequestDTO {
  @NotBlank @Size(min = 2, max = 2000) private String question;
  @Pattern(regexp = "^CN$") private String jurisdictionCode = "CN";
  private LocalDate asOfDate;
+ public void setClientRequestId(String clientRequestId) { this.clientRequestId=normalize(clientRequestId); }
+ public void setQuestion(String question) { this.question=normalize(question); }
+ private String normalize(String value) { return value == null ? null : value.strip(); }
 }

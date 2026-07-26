@@ -64,7 +64,7 @@ CREATE DATABASE legal_contract_assistant
   COLLATE utf8mb4_unicode_ci;
 ```
 
-后端启动时，Flyway 会按顺序自动执行 `backend/src/main/resources/db/migration` 下的 V1、V2、V3 迁移。`backend/db/init.sql` 仅保留为完整设计参考，其中含有 `DROP TABLE`，不能作为应用运行期初始化脚本，也不要用于已有数据的环境。
+后端启动时，Flyway 会按顺序自动执行 `backend/src/main/resources/db/migration` 下的 V1–V6 迁移。`backend/db/init.sql` 仅保留为完整设计参考，其中含有 `DROP TABLE`，不能作为应用运行期初始化脚本，也不要用于已有数据的环境。
 
 ### 3. 配置后端环境变量
 
@@ -165,8 +165,8 @@ VITE_ADMIN_API_TOKEN=local-dev-admin-token
 
 说明：
 
-- 普通只读接口，如 `/api/knowledge/documents`、`/api/qa/records`，当前不需要登录权限控制。
-- 管理员接口 `/api/admin/**` 如需访问，需要与后端 `ADMIN_ACCOUNTS` 中某个账号的 token 保持一致。
+- 普通知识库只读接口，如 `/api/knowledge/documents`，当前不需要登录权限控制。
+- 管理员接口 `/api/admin/**`（包括 `/api/admin/qa/records` 和 `/api/admin/qa/citations`）需要发送 `X-Admin-Token`，并与后端 `ADMIN_ACCOUNTS` 中具有 `KNOWLEDGE_READ` 权限的账号 token 保持一致。
 
 ### 3. 安装前端依赖
 
@@ -329,7 +329,7 @@ cd backend
 mvn spring-boot:run
 ```
 
-Flyway 会自动创建 `flyway_schema_history` 并执行 V1–V3。已有非空数据库不会自动建立基线；请先备份并逐项比对现有结构，确认后再制定专用迁移方案，不要直接设置 `FLYWAY_BASELINE_ON_MIGRATE=true`。
+Flyway 会自动创建 `flyway_schema_history` 并执行 V1–V6。已有非空数据库不会自动建立基线；请先备份并逐项比对现有结构，确认后再制定专用迁移方案，不要直接设置 `FLYWAY_BASELINE_ON_MIGRATE=true`。
 
 更多说明见：
 

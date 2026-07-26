@@ -191,6 +191,7 @@ public class QaAnswerCompletionService {
         AiGenerationRun run = new AiGenerationRun();
         run.setId(runId);
         run.setStatus("SUCCEEDED");
+        run.setModelProvider("OPENAI_COMPATIBLE");
         run.setModelName(safeModelName(response.modelName()));
         run.setRetrievedChunkCount(context.blocks().size());
         run.setInputTokens(Math.max(0, response.inputTokens()));
@@ -247,6 +248,7 @@ public class QaAnswerCompletionService {
                 .set("finished_at", run.getFinishedAt())
                 .set("error_code", run.getErrorCode())
                 .set("error_message", run.getErrorMessage());
+        if (run.getModelProvider() != null) update.set("model_provider", run.getModelProvider());
         if (run.getModelName() != null) update.set("model_name", run.getModelName());
         requireOne(runMapper.update(null, update));
     }

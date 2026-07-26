@@ -117,7 +117,10 @@ class QaAnswerCompletionServiceTest {
         assertThat(citationCaptor.getAllValues()).extracting(QaAnswerCitation::getSourceTitleSnapshot)
                 .containsOnly("trusted title");
         verify(runMapper).update(isNull(), runUpdateCaptor.capture());
-        assertThat(runUpdateCaptor.getValue().getSqlSet()).contains("retrieval_trace", "error_code", "error_message");
+        assertThat(runUpdateCaptor.getValue().getSqlSet())
+                .contains("retrieval_trace", "model_provider", "error_code", "error_message");
+        assertThat(runUpdateCaptor.getValue().getParamNameValuePairs().values())
+                .contains("OPENAI_COMPATIBLE");
         assertThat(result.status()).isEqualTo(QaAnswerStatus.COMPLETED);
         assertThat(result.citations()).extracting(c -> c.chunkRefId()).containsExactly(11L, 11L, 12L);
     }

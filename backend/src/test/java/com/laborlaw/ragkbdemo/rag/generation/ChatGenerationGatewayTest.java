@@ -7,6 +7,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -149,6 +151,27 @@ class ChatGenerationGatewayTest {
                 sensitiveProviderBody, "top-secret-key", "question text");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "408,CHAT_UNAVAILABLE", "429,CHAT_RATE_LIMITED", "400,CHAT_PROTOCOL_ERROR",
+            "499,CHAT_PROTOCOL_ERROR", "500,CHAT_UNAVAILABLE", "599,CHAT_UNAVAILABLE"
+    })
+    void generateMapsTheCompleteHttpStatusMatrix(int status, String diagnostic) throws Exception {
+        startServer(status, "unsafe-provider-body");
+
+        assertSafeFailure(gateway(properties(baseUrl(), "chat-model", null)), diagnostic,
+                "chat service returned a non-success status", "unsafe-provider-body", "question text");
+    }
+
+    @Test
+    void generateMapsIoExceptionToUnavailableWithoutLeakingTheCause() {
+        ChatGenerationGateway gateway = new OpenAiCompatibleChatGenerationGateway(
+                properties("http://127.0.0.1:1", "chat-model", null), objectMapper,
+                new FailingIOExceptionHttpClient(), Duration.ofSeconds(1));
+
+        assertSafeFailure(gateway, "CHAT_UNAVAILABLE", "chat service is unavailable",
+                "simulated-io-secret", "question text");
+    }
     @Test
     void generateMapsMissingOrBlankOutputToEmptyResponse() throws Exception {
         startServer(200, "{\"choices\":[]}");
@@ -430,6 +453,38 @@ class ChatGenerationGatewayTest {
     ) {
     }
 
+    private static final class FailingIOExceptionHttpClient extends StubHttpClient {
+        @Override
+        public <T> java.net.http.HttpResponse<T> send(
+                java.net.http.HttpRequest request,
+                java.net.http.HttpResponse.BodyHandler<T> responseBodyHandler
+        ) throws IOException {
+            throw new IOException("simulated-io-secret");
+        }
+    }
+
+    private abstract static class StubHttpClient extends HttpClient {
+        @Override
+        public <T> java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<T>> sendAsync(
+                java.net.http.HttpRequest request,
+                java.net.http.HttpResponse.BodyHandler<T> responseBodyHandler
+        ) { throw new UnsupportedOperationException(); }
+        @Override
+        public <T> java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<T>> sendAsync(
+                java.net.http.HttpRequest request,
+                java.net.http.HttpResponse.BodyHandler<T> responseBodyHandler,
+                java.net.http.HttpResponse.PushPromiseHandler<T> pushPromiseHandler
+        ) { throw new UnsupportedOperationException(); }
+        @Override public java.util.Optional<java.net.CookieHandler> cookieHandler() { return java.util.Optional.empty(); }
+        @Override public java.util.Optional<Duration> connectTimeout() { return java.util.Optional.empty(); }
+        @Override public Redirect followRedirects() { return Redirect.NEVER; }
+        @Override public java.util.Optional<java.net.ProxySelector> proxy() { return java.util.Optional.empty(); }
+        @Override public javax.net.ssl.SSLContext sslContext() { return null; }
+        @Override public javax.net.ssl.SSLParameters sslParameters() { return new javax.net.ssl.SSLParameters(); }
+        @Override public java.util.Optional<java.net.Authenticator> authenticator() { return java.util.Optional.empty(); }
+        @Override public Version version() { return Version.HTTP_1_1; }
+        @Override public java.util.Optional<java.util.concurrent.Executor> executor() { return java.util.Optional.of(Runnable::run); }
+    }
     private static final class InterruptingHttpClient extends HttpClient {
         @Override
         public <T> java.net.http.HttpResponse<T> send(

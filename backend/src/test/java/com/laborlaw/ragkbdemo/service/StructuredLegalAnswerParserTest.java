@@ -45,6 +45,9 @@ class StructuredLegalAnswerParserTest {
         assertThat(schema.at("/properties/claims/items/required")).extracting(JsonNode::asText)
                 .containsExactly("claimNo", "claimType", "claimText", "citationNos");
         assertThat(schema.at("/properties/claims/items/properties/claimText/pattern").asText()).contains("\\u3000", "\\u00A0");
+        assertThat(schema.at("/properties/claims/minItems").asInt()).isEqualTo(1);
+        assertThat(schema.at("/properties/claims/items/properties/claimNo/maximum").asInt())
+                .isEqualTo(StructuredLegalAnswerParser.MAX_CLAIMS);
         assertThat(schema.at("/properties/actionSteps/items/pattern").asText()).contains("\\u3000", "\\u00A0");
         assertThat(schema.at("/properties/evidenceChecklist/items/pattern").asText()).contains("\\u3000", "\\u00A0");
         assertThat(schema.at("/properties/cautions/items/pattern").asText()).contains("\\u3000", "\\u00A0");
@@ -121,14 +124,30 @@ class StructuredLegalAnswerParserTest {
     void rejectsInvalidClaimsAndCitations() {
         assertProtocolFailure(validJson().replace("CONCLUSION", "INVENTED"));
         assertProtocolFailure(validJson().replace("CONCLUSION", "conclusion"));
+        assertUnsupportedCoreConclusion(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[]"));
         assertProtocolFailure(validJson().replace("\"citationNos\":[2]", "\"citationNos\":[]"));
         assertProtocolFailure(validJson().replace("\"claimNo\":2", "\"claimNo\":1"));
         assertProtocolFailure(validJson().replace("[1]", "[0]"));
         assertProtocolFailure(validJson().replace("[1]", "[3]"));
         assertProtocolFailure(validJson().replace("[1]", "[1,1]"));
-        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[]"));
     }
 
+    @Test
+    void classifiesMissingGroundedConclusionAsInsufficientRatherThanProtocolInvalid() {
+        ObjectNode emptyClaims = root(validJson());
+        emptyClaims.putArray("claims");
+        assertUnsupportedCoreConclusion(write(emptyClaims));
+        assertUnsupportedCoreConclusion(validJson()
+                .replace("CONCLUSION", "PROCEDURE")
+                .replace("LEGAL_BASIS", "RISK"));
+        assertUnsupportedCoreConclusion(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[]"));
+    }
+
+    @Test
+    void rejectsClaimNumbersOutsideTheStorageSafeBound() {
+        assertProtocolFailure(validJson().replace("\"claimNo\":1", "\"claimNo\":13"));
+        assertProtocolFailure(validJson().replace("\"claimNo\":1", "\"claimNo\":65535"));
+    }
     @Test
     void enforcesServerBoundedStringAndListLimits() {
         String tooLong = "x".repeat(StructuredLegalAnswerParser.MAX_CLAIM_TEXT_CHARS + 1);
@@ -157,10 +176,18 @@ class StructuredLegalAnswerParserTest {
     private void assertProtocolFailure(String raw) {
         assertThatThrownBy(() -> parser.parse(raw, context))
                 .isInstanceOf(IllegalArgumentException.class)
+                .isNotInstanceOf(StructuredLegalAnswerParser.UnsupportedCoreConclusionException.class)
                 .hasMessage("invalid structured legal answer")
                 .satisfies(ex -> assertThat(ex.getMessage()).doesNotContain(raw));
     }
 
+    private void assertUnsupportedCoreConclusion(String raw) {
+        assertThatThrownBy(() -> parser.parse(raw, context))
+                .isInstanceOf(StructuredLegalAnswerParser.UnsupportedCoreConclusionException.class)
+                .hasMessage("unsupported core conclusion")
+                .hasNoCause()
+                .satisfies(ex -> assertThat(ex.getMessage()).doesNotContain(raw));
+    }
     private ObjectNode root(String raw) {
         return (ObjectNode) read(raw);
     }

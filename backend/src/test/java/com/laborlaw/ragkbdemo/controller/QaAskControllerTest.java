@@ -45,6 +45,23 @@ class QaAskControllerTest {
   mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body("bad","US"))).andExpect(status().isBadRequest());
   mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content("{\"clientRequestId\":\"\",\"question\":\"x\"}")).andExpect(status().isBadRequest());
  }
+ @Test void validatesLengthsAfterNormalizingClientText() throws Exception {
+  when(service.ask(any())).thenReturn(result(QaAnswerStatus.COMPLETED,null));
+  String clientRequestId="r".repeat(64);
+  String question="q".repeat(2000);
+  mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON)
+    .content("{\"clientRequestId\":\"  "+clientRequestId+"  \",\"question\":\"  "+question+"  \"}"))
+   .andExpect(status().isOk());
+  ArgumentCaptor<com.laborlaw.ragkbdemo.domain.qa.QaAskCommand> captor=ArgumentCaptor.forClass(com.laborlaw.ragkbdemo.domain.qa.QaAskCommand.class);
+  verify(service).ask(captor.capture());
+  assertThat(captor.getValue().clientRequestId()).isEqualTo(clientRequestId);
+  assertThat(captor.getValue().question()).isEqualTo(question);
+  reset(service);
+  mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON)
+    .content("{\"clientRequestId\":\" request \",\"question\":\"  q  \"}"))
+   .andExpect(status().isBadRequest());
+  verifyNoInteractions(service);
+ }
  @Test void mapsServiceAuthAndSafeQaFailures() throws Exception {
   when(service.ask(any())).thenThrow(new ApiOperationException(401,"Unauthorized"));
   mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body(null,"CN"))).andExpect(status().isUnauthorized());

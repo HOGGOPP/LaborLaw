@@ -30,7 +30,7 @@ public class StructuredLegalAnswerParser {
     private static final String NON_BLANK_PATTERN = ".*[^\\u0009-\\u000D\\u001C-\\u001F\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000].*";
     private static final String JSON_NON_BLANK_PATTERN = NON_BLANK_PATTERN.replace("\\", "\\\\");
     private static final String RESPONSE_SCHEMA = """
-            {"type":"object","additionalProperties":false,"required":["conclusionSummary","claims","actionSteps","evidenceChecklist","cautions"],"properties":{"conclusionSummary":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"claims":{"type":"array","maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["claimNo","claimType","claimText","citationNos"],"properties":{"claimNo":{"type":"integer","minimum":1},"claimType":{"type":"string","enum":["CONCLUSION","LEGAL_BASIS","PROCEDURE","RISK"]},"claimText":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"citationNos":{"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1}}},"allOf":[{"if":{"properties":{"claimType":{"enum":["CONCLUSION","LEGAL_BASIS"]}},"required":["claimType"]},"then":{"properties":{"citationNos":{"minItems":1}}}}]}},"actionSteps":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"evidenceChecklist":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"cautions":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}}}}
+            {"type":"object","additionalProperties":false,"required":["conclusionSummary","claims","actionSteps","evidenceChecklist","cautions"],"properties":{"conclusionSummary":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"claims":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["claimNo","claimType","claimText","citationNos"],"properties":{"claimNo":{"type":"integer","minimum":1,"maximum":12},"claimType":{"type":"string","enum":["CONCLUSION","LEGAL_BASIS","PROCEDURE","RISK"]},"claimText":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"citationNos":{"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1}}},"allOf":[{"if":{"properties":{"claimType":{"enum":["CONCLUSION","LEGAL_BASIS"]}},"required":["claimType"]},"then":{"properties":{"citationNos":{"minItems":1}}}}]}},"actionSteps":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"evidenceChecklist":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"cautions":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}}}}
             """.trim().formatted(JSON_NON_BLANK_PATTERN);
 
     private final ObjectMapper parserMapper;
@@ -56,6 +56,8 @@ public class StructuredLegalAnswerParser {
         if (rawResponse == null || rawResponse.isBlank() || context == null) throw invalid();
         try {
             return validate(parserMapper.readValue(rawResponse, ProviderAnswer.class), context);
+        } catch (UnsupportedCoreConclusionException ex) {
+            throw ex;
         } catch (Exception ignored) {
             throw invalid();
         }
@@ -64,17 +66,23 @@ public class StructuredLegalAnswerParser {
     private StructuredLegalAnswer validate(ProviderAnswer provider, EvidenceContext context) {
         String conclusion = bounded(provider.conclusionSummary(), MAX_CONCLUSION_CHARS);
         if (provider.claims() == null || provider.claims().size() > MAX_CLAIMS) throw invalid();
+        if (provider.claims().isEmpty()) throw unsupportedCoreConclusion();
         Set<Integer> claimNumbers = new HashSet<>();
         List<StructuredLegalAnswer.Claim> claims = new ArrayList<>();
+        boolean groundedConclusion = false;
         for (ProviderClaim claim : provider.claims()) {
-            if (claim == null || claim.claimNo() <= 0 || !claimNumbers.add(claim.claimNo())) throw invalid();
+            if (claim == null || claim.claimNo() <= 0 || claim.claimNo() > MAX_CLAIMS
+                    || !claimNumbers.add(claim.claimNo())) throw invalid();
             StructuredLegalAnswer.ClaimType type = claimType(claim.claimType());
             List<RagRetrievalHit> citations = citations(claim.citationNos(), context);
-            if ((type == StructuredLegalAnswer.ClaimType.CONCLUSION
-                    || type == StructuredLegalAnswer.ClaimType.LEGAL_BASIS) && citations.isEmpty()) throw invalid();
+            if (type == StructuredLegalAnswer.ClaimType.CONCLUSION && citations.isEmpty())
+                throw unsupportedCoreConclusion();
+            if (type == StructuredLegalAnswer.ClaimType.LEGAL_BASIS && citations.isEmpty()) throw invalid();
+            if (type == StructuredLegalAnswer.ClaimType.CONCLUSION) groundedConclusion = true;
             claims.add(new StructuredLegalAnswer.Claim(
                     claim.claimNo(), type, bounded(claim.claimText(), MAX_CLAIM_TEXT_CHARS), citations));
         }
+        if (!groundedConclusion) throw unsupportedCoreConclusion();
         return new StructuredLegalAnswer(conclusion, claims,
                 boundedList(provider.actionSteps(), MAX_ACTION_STEPS),
                 boundedList(provider.evidenceChecklist(), MAX_EVIDENCE_CHECKLIST),
@@ -126,6 +134,16 @@ public class StructuredLegalAnswerParser {
     }
 
     private IllegalArgumentException invalid() { return new IllegalArgumentException("invalid structured legal answer"); }
+
+    private UnsupportedCoreConclusionException unsupportedCoreConclusion() {
+        return new UnsupportedCoreConclusionException();
+    }
+
+    public static final class UnsupportedCoreConclusionException extends IllegalArgumentException {
+        public UnsupportedCoreConclusionException() {
+            super("unsupported core conclusion");
+        }
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = false)
     private record ProviderAnswer(String conclusionSummary, List<ProviderClaim> claims,

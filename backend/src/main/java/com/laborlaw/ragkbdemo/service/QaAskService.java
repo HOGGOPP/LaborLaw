@@ -43,7 +43,11 @@ public class QaAskService {
   try { generated=chatGateway.generate(new ChatGenerationRequest(prep.promptTemplate(),prep.redactedQuestion(),context.blocks().stream().map(EvidenceContext.Block::renderedText).toList(),parser.responseSchema(),prep.answerId())); }
   catch (ChatGenerationException ex) { QaAskDiagnostic diagnostic = chatDiagnostic(ex.getDiagnosticCode()); throw failure(prep,diagnostic,chatStatus(diagnostic)); }
   StructuredLegalAnswer answer;
-  try { answer=parser.parse(generated.rawText(),context); } catch (IllegalArgumentException ex) { throw failure(prep,QaAskDiagnostic.ANSWER_STRUCTURE_INVALID,502); }
+  try { answer=parser.parse(generated.rawText(),context); }
+  catch (StructuredLegalAnswerParser.UnsupportedCoreConclusionException ex) {
+   return terminal(prep, () -> completionService.insufficient(prep));
+  }
+  catch (IllegalArgumentException ex) { throw failure(prep,QaAskDiagnostic.ANSWER_STRUCTURE_INVALID,502); }
   try { return completionService.complete(prep,answer,context,generated,Duration.between(started,Instant.now())); }
   catch (DataAccessException | IllegalStateException | ApiOperationException ex) { throw failure(prep,QaAskDiagnostic.QA_PERSISTENCE_FAILED,500); }
  }
