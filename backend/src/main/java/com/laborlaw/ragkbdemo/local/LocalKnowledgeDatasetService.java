@@ -13,6 +13,7 @@ import com.laborlaw.ragkbdemo.service.LegacyKnowledgeIngestionService;
 import com.laborlaw.ragkbdemo.vo.LocalKnowledgeImportVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -153,23 +154,23 @@ public class LocalKnowledgeDatasetService {
             String joinedText
     ) {
         String groupCode = "local-json:" + entry.key();
-        LegalDocument source = legalDocumentMapper.selectOne(
-                new LambdaQueryWrapper<LegalDocument>()
-                        .eq(LegalDocument::getGroupCode, groupCode)
-                        .last("LIMIT 1"));
+        LegalDocument source = selectSource(groupCode);
         if (source == null) {
             source = new LegalDocument();
             source.setGroupCode(groupCode);
         }
-        source.setSourceTitle(entry.title());
-        source.setSourceUrl(null);
-        source.setDocType(entry.docType());
-        source.setTopicTags(entry.topics());
-        source.setEffectiveStatus(entry.effectiveStatus());
-        source.setStatus("active");
-        source.setRawText(joinedText);
+        applySourceFields(source, entry, joinedText);
         if (source.getId() == null) {
-            legalDocumentMapper.insert(source);
+            try {
+                legalDocumentMapper.insert(source);
+            } catch (DuplicateKeyException race) {
+                source = selectSource(groupCode);
+                if (source == null) {
+                    throw race;
+                }
+                applySourceFields(source, entry, joinedText);
+                legalDocumentMapper.updateById(source);
+            }
         } else {
             legalDocumentMapper.updateById(source);
         }
@@ -178,6 +179,27 @@ public class LocalKnowledgeDatasetService {
                     "Local dataset source id is unavailable");
         }
         return source;
+    }
+
+    private LegalDocument selectSource(String groupCode) {
+        return legalDocumentMapper.selectOne(
+                new LambdaQueryWrapper<LegalDocument>()
+                        .eq(LegalDocument::getGroupCode, groupCode)
+                        .last("LIMIT 1"));
+    }
+
+    private void applySourceFields(
+            LegalDocument source,
+            LocalKnowledgeManifest.Entry entry,
+            String joinedText
+    ) {
+        source.setSourceTitle(entry.title());
+        source.setSourceUrl(null);
+        source.setDocType(entry.docType());
+        source.setTopicTags(entry.topics());
+        source.setEffectiveStatus(entry.effectiveStatus());
+        source.setStatus("active");
+        source.setRawText(joinedText);
     }
 
     private LocalKnowledgeImportVO toResult(

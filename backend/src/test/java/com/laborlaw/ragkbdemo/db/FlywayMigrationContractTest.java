@@ -22,6 +22,10 @@ class FlywayMigrationContractTest {
     );
     private static final Pattern SQL_BLOCK_COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
     private static final Pattern SQL_LINE_COMMENT = Pattern.compile("(?m)(?:--|#)[^\\r\\n]*$");
+    private static final Pattern GLOBAL_GROUP_CODE_UNIQUE = Pattern.compile(
+            "(?is)UNIQUE\\s+(?:KEY|INDEX)\\s+`[^`]+`\\s*"
+                    + "\\(\\s*`group_code`\\s*\\)"
+    );
     private static final Pattern QA_SESSION_ACCESS_TOKEN_HASH_ADD = Pattern.compile(
             "(?is)ALTER\\s+TABLE\\s+`qa_session`\\s+ADD\\s+COLUMN\\s+`access_token_hash`\\s+"
                     + "CHAR\\s*\\(\\s*64\\s*\\)\\s+NULL\\s+AFTER\\s+`account_id`\\s*;"
@@ -163,8 +167,31 @@ private static boolean isEscapedByOddBackslashes(String sql, int index) {
                 "V3__cross_domain_constraints_and_seed.sql",
                 "V4__legacy_knowledge_ingestion_bridge.sql",
                 "V5__qa_public_ids_and_session_access.sql",
-                "V6__activate_structured_qa_prompt.sql"
+                "V6__activate_structured_qa_prompt.sql",
+                "V7__enforce_local_json_source_uniqueness.sql"
         );
+    }
+
+    @Test
+    void v7UniquenessAppliesOnlyToLocalJsonSourceRows()
+            throws IOException {
+        Path v7 = MIGRATIONS.resolve(
+                "V7__enforce_local_json_source_uniqueness.sql");
+        assertThat(v7).exists().isRegularFile();
+
+        String sql = Files.readString(v7, StandardCharsets.UTF_8);
+
+        assertThat(sql)
+                .contains("ALTER TABLE `legal_document`")
+                .contains("ADD COLUMN `local_json_group_code` VARCHAR(64)")
+                .contains("GENERATED ALWAYS AS")
+                .contains("LEFT(`group_code`, 11) = 'local-json:'")
+                .contains("ELSE NULL")
+                .contains("UNIQUE KEY `uk_legal_document_local_json_group` (`local_json_group_code`)");
+        assertThat(GLOBAL_GROUP_CODE_UNIQUE.matcher(sql).find())
+                .as("V7 must not make every legal_document.group_code unique")
+                .isFalse();
+        assertThat(DESTRUCTIVE_SQL.matcher(sql).find()).isFalse();
     }
 
     @Test

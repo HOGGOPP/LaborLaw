@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,48 @@ class LocalKnowledgeDatasetServiceTest {
         assertThatThrownBy(() -> service.resolveDataset(dataRoot, entry))
                 .isInstanceOf(ApiOperationException.class)
                 .hasMessage("Local dataset path is invalid");
+    }
+
+    @Test
+    void rejectsMissingAndNonRegularDatasets() throws IOException {
+        LocalKnowledgeDatasetService service = service(
+                List.of(), mock(LegalDocumentMapper.class),
+                mock(LegacyKnowledgeIngestionService.class));
+        LocalKnowledgeManifest.Entry missing =
+                entry("missing", "missing.json");
+        LocalKnowledgeManifest.Entry directory =
+                entry("directory", "directory.json");
+        Files.createDirectory(dataRoot.resolve("directory.json"));
+
+        assertThatThrownBy(() -> service.resolveDataset(
+                dataRoot, missing))
+                .isInstanceOf(ApiOperationException.class)
+                .hasMessage("Local dataset path is invalid");
+        assertThatThrownBy(() -> service.resolveDataset(
+                dataRoot, directory))
+                .isInstanceOf(ApiOperationException.class)
+                .hasMessage("Local dataset path is invalid");
+    }
+
+    @Test
+    void rejectsMissingAndNonDirectoryRoots() throws IOException {
+        LocalKnowledgeDatasetService service = service(
+                List.of(), mock(LegalDocumentMapper.class),
+                mock(LegacyKnowledgeIngestionService.class));
+        LocalKnowledgeManifest.Entry entry =
+                entry("dataset", "dataset.json");
+        Path missingRoot = dataRoot.resolve("missing-root");
+        Path fileRoot = dataRoot.resolve("file-root");
+        Files.writeString(fileRoot, "not a directory");
+
+        assertThatThrownBy(() -> service.resolveDataset(
+                missingRoot, entry))
+                .isInstanceOf(ApiOperationException.class)
+                .hasMessage("Local dataset directory is invalid");
+        assertThatThrownBy(() -> service.resolveDataset(
+                fileRoot, entry))
+                .isInstanceOf(ApiOperationException.class)
+                .hasMessage("Local dataset directory is invalid");
     }
 
     @Test
@@ -164,6 +207,39 @@ class LocalKnowledgeDatasetServiceTest {
                 .isEqualTo("第一条 修改后的正文");
         verify(mapper).updateById(stored.get());
         verify(ingestion, times(2)).importLegacy(77L);
+    }
+
+    @Test
+    void duplicateInsertRaceReselectsAndUpdatesWinningRow()
+            throws IOException {
+        writeArticle("race.json", "第一条 并发正文");
+        LegalDocument winner = new LegalDocument();
+        winner.setId(88L);
+        winner.setGroupCode("local-json:race");
+        LegalDocumentMapper mapper = mock(LegalDocumentMapper.class);
+        when(mapper.selectOne(any())).thenReturn(null, winner);
+        doAnswer(invocation -> {
+            throw new DuplicateKeyException(
+                    "uk_legal_document_local_json_group");
+        }).when(mapper).insert(any(LegalDocument.class));
+        LegacyKnowledgeIngestionService ingestion =
+                successfulIngestion();
+
+        List<LocalKnowledgeImportVO> results = service(
+                List.of(entry("race", "race.json")),
+                mapper,
+                ingestion).importAll(dataRoot);
+
+        assertThat(results).singleElement().satisfies(result -> {
+            assertThat(result.status()).isEqualTo("SUCCEEDED");
+            assertThat(result.jobKey())
+                    .isEqualTo("01JZZZZZZZZZZZZZZZZZZZZZZZ");
+        });
+        verify(mapper, times(2)).selectOne(any());
+        verify(mapper).updateById(winner);
+        verify(ingestion).importLegacy(88L);
+        assertThat(winner.getRawText()).isEqualTo("第一条 并发正文");
+        assertThat(winner.getSourceUrl()).isNull();
     }
 
     @Test
