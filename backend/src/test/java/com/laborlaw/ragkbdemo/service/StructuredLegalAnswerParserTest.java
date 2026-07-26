@@ -15,6 +15,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 class StructuredLegalAnswerParserTest {
 
@@ -39,18 +40,51 @@ class StructuredLegalAnswerParserTest {
         assertThat(schema.path("additionalProperties").asBoolean()).isFalse();
         assertThat(schema.path("required")).extracting(JsonNode::asText)
                 .containsExactly("conclusionSummary", "claims", "actionSteps", "evidenceChecklist", "cautions");
-        assertThat(schema.at("/properties/conclusionSummary/pattern").asText()).contains("\\S");
+        assertThat(schema.at("/properties/conclusionSummary/pattern").asText()).contains("\\u3000", "\\u00A0");
         assertThat(schema.at("/properties/claims/items/additionalProperties").asBoolean()).isFalse();
         assertThat(schema.at("/properties/claims/items/required")).extracting(JsonNode::asText)
                 .containsExactly("claimNo", "claimType", "claimText", "citationNos");
-        assertThat(schema.at("/properties/claims/items/properties/claimText/pattern").asText()).contains("\\S");
-        assertThat(schema.at("/properties/actionSteps/items/pattern").asText()).contains("\\S");
-        assertThat(schema.at("/properties/evidenceChecklist/items/pattern").asText()).contains("\\S");
-        assertThat(schema.at("/properties/cautions/items/pattern").asText()).contains("\\S");
+        assertThat(schema.at("/properties/claims/items/properties/claimText/pattern").asText()).contains("\\u3000", "\\u00A0");
+        assertThat(schema.at("/properties/actionSteps/items/pattern").asText()).contains("\\u3000", "\\u00A0");
+        assertThat(schema.at("/properties/evidenceChecklist/items/pattern").asText()).contains("\\u3000", "\\u00A0");
+        assertThat(schema.at("/properties/cautions/items/pattern").asText()).contains("\\u3000", "\\u00A0");
         assertThat(schema.at("/properties/claims/items/allOf/0/then/properties/citationNos/minItems").asInt())
                 .isEqualTo(1);
     }
 
+    @Test
+    void rejectsEachMissingRootField() {
+        for (String missingField : List.of("conclusionSummary", "claims", "actionSteps", "evidenceChecklist", "cautions")) {
+            ObjectNode root = root(validJson());
+            root.remove(missingField);
+            assertProtocolFailure(write(root));
+        }
+    }
+
+    @Test
+    void appliesStringLimitsByUnicodeCodePoint() {
+        String conclusionAtLimit = "😀".repeat(StructuredLegalAnswerParser.MAX_CONCLUSION_CHARS);
+        String claimAtLimit = "😀".repeat(StructuredLegalAnswerParser.MAX_CLAIM_TEXT_CHARS);
+        String itemAtLimit = "😀".repeat(StructuredLegalAnswerParser.MAX_LIST_ITEM_CHARS);
+        String atLimit = validJson()
+                .replace("Valid conclusion", conclusionAtLimit)
+                .replace("Conclusion claim", claimAtLimit)
+                .replace("\"actionSteps\":[]", "\"actionSteps\":[\"" + itemAtLimit + "\"]");
+
+        assertThatCode(() -> parser.parse(atLimit, context)).doesNotThrowAnyException();
+        assertProtocolFailure(validJson().replace("Valid conclusion", conclusionAtLimit + "😀"));
+        assertProtocolFailure(validJson().replace("Conclusion claim", claimAtLimit + "😀"));
+        assertProtocolFailure(validJson().replace("\"actionSteps\":[]", "\"actionSteps\":[\"" + itemAtLimit + "😀\"]"));
+    }
+
+    @Test
+    void rejectsUnicodeWhitespaceOnlyStringsButAcceptsMixedText() {
+        assertProtocolFailure(validJson().replace("Valid conclusion", "　"));
+        assertProtocolFailure(validJson().replace("Conclusion claim", " "));
+        assertProtocolFailure(validJson().replace("\"actionSteps\":[]", "\"actionSteps\":[\"　\"]"));
+        assertThatCode(() -> parser.parse(validJson().replace("Valid conclusion", " legal text　"), context))
+                .doesNotThrowAnyException();
+    }
     @Test
     void rejectsMalformedUnknownAndMissingProviderFieldsWithoutEchoingThem() {
         assertProtocolFailure("not json");
@@ -78,6 +112,9 @@ class StructuredLegalAnswerParserTest {
         assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":\"1\""));
         assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":null"));
         assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[null]"));
+        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[\"1\"]"));
+        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[1.9]"));
+        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[true]"));
     }
 
     @Test
