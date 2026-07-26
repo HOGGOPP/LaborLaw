@@ -2,7 +2,11 @@ package com.laborlaw.ragkbdemo.service;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.type.LogicalType;
 import com.laborlaw.ragkbdemo.domain.qa.EvidenceContext;
 import com.laborlaw.ragkbdemo.domain.qa.StructuredLegalAnswer;
 import com.laborlaw.ragkbdemo.rag.retrieval.RagRetrievalHit;
@@ -11,7 +15,6 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 @Component
@@ -25,7 +28,7 @@ public class StructuredLegalAnswerParser {
     public static final int MAX_CAUTIONS = 5;
 
     private static final String RESPONSE_SCHEMA = """
-            {"type":"object","additionalProperties":false,"required":["conclusionSummary","claims","actionSteps","evidenceChecklist","cautions"],"properties":{"conclusionSummary":{"type":"string","minLength":1,"maxLength":1000},"claims":{"type":"array","maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["claimNo","claimType","claimText","citationNos"],"properties":{"claimNo":{"type":"integer","minimum":1},"claimType":{"type":"string","enum":["CONCLUSION","LEGAL_BASIS","PROCEDURE","RISK"]},"claimText":{"type":"string","minLength":1,"maxLength":1000},"citationNos":{"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1}}}}},"actionSteps":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500}},"evidenceChecklist":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":500}},"cautions":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500}}}}
+            {"type":"object","additionalProperties":false,"required":["conclusionSummary","claims","actionSteps","evidenceChecklist","cautions"],"properties":{"conclusionSummary":{"type":"string","minLength":1,"maxLength":1000,"pattern":".*\\\\S.*"},"claims":{"type":"array","maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["claimNo","claimType","claimText","citationNos"],"properties":{"claimNo":{"type":"integer","minimum":1},"claimType":{"type":"string","enum":["CONCLUSION","LEGAL_BASIS","PROCEDURE","RISK"]},"claimText":{"type":"string","minLength":1,"maxLength":1000,"pattern":".*\\\\S.*"},"citationNos":{"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1}}},"allOf":[{"if":{"properties":{"claimType":{"enum":["CONCLUSION","LEGAL_BASIS"]}},"required":["claimType"]},"then":{"properties":{"citationNos":{"minItems":1}}}}]}},"actionSteps":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":".*\\\\S.*"}},"evidenceChecklist":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":".*\\\\S.*"}},"cautions":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":".*\\\\S.*"}}}}
             """.trim();
 
     private final ObjectMapper parserMapper;
@@ -34,7 +37,15 @@ public class StructuredLegalAnswerParser {
         if (objectMapper == null) throw new IllegalArgumentException("objectMapper must not be null");
         this.parserMapper = objectMapper.copy()
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
+                .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS);
+        this.parserMapper.coercionConfigFor(LogicalType.Integer)
+                .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
+        this.parserMapper.coercionConfigFor(LogicalType.Textual)
+                .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
+                .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
+                .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail);
     }
 
     public String responseSchema() { return RESPONSE_SCHEMA; }

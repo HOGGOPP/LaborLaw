@@ -25,9 +25,9 @@ public class EvidenceContextFactory {
             validateIds(hit);
             String rendered = render(citationNo, hit);
             int separator = blocks.isEmpty() ? 0 : 2;
-            if (length + separator + rendered.length() > properties.getMaxContextChars()) break;
+            if (length + separator + codePoints(rendered) > properties.getMaxContextChars()) break;
             blocks.add(new EvidenceContext.Block(citationNo++, hit, rendered));
-            length += separator + rendered.length();
+            length += separator + codePoints(rendered);
         }
         return new EvidenceContext(blocks);
     }
@@ -53,9 +53,11 @@ public class EvidenceContextFactory {
 
     private String quote(String quote) {
         String safeQuote = text(quote);
-        return safeQuote.length() <= properties.getMaxQuoteChars()
-                ? safeQuote : safeQuote.substring(0, properties.getMaxQuoteChars());
+        if (codePoints(safeQuote) <= properties.getMaxQuoteChars()) return safeQuote;
+        return safeQuote.substring(0, safeQuote.offsetByCodePoints(0, properties.getMaxQuoteChars()));
     }
+
+    private int codePoints(String value) { return value.codePointCount(0, value.length()); }
 
     private String text(String value) { return value == null ? "" : value; }
 }

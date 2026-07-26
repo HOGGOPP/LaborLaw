@@ -15,15 +15,13 @@ class EvidenceContextFactoryTest {
 
     @Test
     void createsDeterministicNumberedBlocksWithBoundedQuotesAndTrustedHits() {
-        QaAskProperties properties = properties(6, 500);
-        EvidenceContext context = new EvidenceContextFactory(properties).create(List.of(
+        EvidenceContext context = new EvidenceContextFactory(properties(6, 500)).create(List.of(
                 hit(11L, 22L, "abcdefghi"), hit(12L, 23L, "second quote")));
 
-        assertThat(context.blocks()).extracting(EvidenceContext.Block::citationNo)
-                .containsExactly(1, 2);
+        assertThat(context.blocks()).extracting(EvidenceContext.Block::citationNo).containsExactly(1, 2);
         assertThat(context.blocks().get(0).renderedText())
-                .contains("[1]", "chunkRefId=11", "documentVersionId=22", "content=abcdef");
-        assertThat(context.blocks().get(0).renderedText()).doesNotContain("abcdefg");
+                .contains("[1]", "chunkRefId=11", "documentVersionId=22", "content=abcdef")
+                .doesNotContain("abcdefg");
         assertThat(context.hitForCitation(1)).isSameAs(context.blocks().get(0).hit());
         assertThat(context.hitForCitation(1).quote()).isEqualTo("abcdefghi");
         assertThatThrownBy(() -> context.blocks().add(context.blocks().get(0)))
@@ -32,25 +30,55 @@ class EvidenceContextFactoryTest {
 
     @Test
     void stopsOnlyAtCompleteEvidenceBlockBoundariesWhenContextLimitIsReached() {
-        QaAskProperties properties = properties(100, 190);
-        EvidenceContext context = new EvidenceContextFactory(properties).create(List.of(
+        EvidenceContext context = new EvidenceContextFactory(properties(100, 190)).create(List.of(
                 hit(11L, 22L, "first quote"), hit(12L, 23L, "second quote")));
 
         assertThat(context.blocks()).hasSize(1);
         assertThat(context.renderedText()).contains("[1]").doesNotContain("[2]");
-        assertThat(context.renderedText().length()).isLessThanOrEqualTo(190);
+        assertThat(context.renderedText().codePointCount(0, context.renderedText().length())).isLessThanOrEqualTo(190);
     }
 
     @Test
-    void rejectsNonPositiveTrustedIdentifiers() {
+    void rejectsNonPositiveOrNullTrustedIdentifiers() {
         EvidenceContextFactory factory = new EvidenceContextFactory(properties(100, 500));
 
-        assertThatThrownBy(() -> factory.create(List.of(hit(0L, 22L, "quote"))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("chunkRefId must be positive");
-        assertThatThrownBy(() -> factory.create(List.of(hit(11L, 0L, "quote"))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("documentVersionId must be positive");
+        assertInvalidId(factory, hit(0L, 22L, "quote"), "chunkRefId must be positive");
+        assertInvalidId(factory, hit(-1L, 22L, "quote"), "chunkRefId must be positive");
+        assertInvalidId(factory, hit(null, 22L, "quote"), "chunkRefId must be positive");
+        assertInvalidId(factory, hit(11L, 0L, "quote"), "documentVersionId must be positive");
+        assertInvalidId(factory, hit(11L, -1L, "quote"), "documentVersionId must be positive");
+        assertInvalidId(factory, hit(11L, null, "quote"), "documentVersionId must be positive");
+    }
+
+    @Test
+    void leavesContextEmptyWhenTheFirstCompleteBlockCannotFit() {
+        EvidenceContext context = new EvidenceContextFactory(properties(100, 1))
+                .create(List.of(hit(11L, 22L, "quote")));
+
+        assertThat(context.blocks()).isEmpty();
+        assertThat(context.renderedText()).isEmpty();
+    }
+
+    @Test
+    void truncatesQuotesAndContextLimitsAtUnicodeCodePointBoundaries() {
+        EvidenceContextFactory factory = new EvidenceContextFactory(properties(1, 1_000));
+        EvidenceContext quoteContext = factory.create(List.of(hit(11L, 22L, "😀Z")));
+
+        assertThat(quoteContext.blocks().get(0).renderedText()).endsWith("content=😀");
+        int completeBlockCodePoints = quoteContext.renderedText()
+                .codePointCount(0, quoteContext.renderedText().length());
+
+        EvidenceContext exactContext = new EvidenceContextFactory(properties(1, completeBlockCodePoints))
+                .create(List.of(hit(11L, 22L, "😀Z")));
+
+        assertThat(exactContext.blocks()).hasSize(1);
+        assertThat(exactContext.renderedText().codePointCount(0, exactContext.renderedText().length()))
+                .isEqualTo(completeBlockCodePoints);
+    }
+
+    private void assertInvalidId(EvidenceContextFactory factory, RagRetrievalHit hit, String message) {
+        assertThatThrownBy(() -> factory.create(List.of(hit)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage(message);
     }
 
     private QaAskProperties properties(int maxQuoteChars, int maxContextChars) {

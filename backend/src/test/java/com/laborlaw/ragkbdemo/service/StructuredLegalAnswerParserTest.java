@@ -1,6 +1,9 @@
 package com.laborlaw.ragkbdemo.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.domain.qa.EvidenceContext;
 import com.laborlaw.ragkbdemo.domain.qa.StructuredLegalAnswer;
@@ -15,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class StructuredLegalAnswerParserTest {
 
+    private final ObjectMapper json = new ObjectMapper();
     private final StructuredLegalAnswerParser parser = new StructuredLegalAnswerParser(new ObjectMapper());
     private final EvidenceContext context = new EvidenceContextFactory(properties()).create(List.of(hit(11L), hit(12L)));
 
@@ -26,15 +30,54 @@ class StructuredLegalAnswerParserTest {
         assertThat(answer.claims()).hasSize(2);
         assertThat(answer.claims().get(0).citations()).containsExactly(context.hitForCitation(1));
         assertThat(answer.disclaimer()).isEqualTo(StructuredLegalAnswer.FIXED_DISCLAIMER);
-        assertThat(parser.responseSchema()).contains("\"additionalProperties\":false", "\"claimType\"");
     }
 
     @Test
-    void rejectsMalformedOrSchemaIncompatibleProviderJsonWithoutEchoingIt() {
+    void responseSchemaMatchesTheStrictParserContract() {
+        JsonNode schema = read(parser.responseSchema());
+
+        assertThat(schema.path("additionalProperties").asBoolean()).isFalse();
+        assertThat(schema.path("required")).extracting(JsonNode::asText)
+                .containsExactly("conclusionSummary", "claims", "actionSteps", "evidenceChecklist", "cautions");
+        assertThat(schema.at("/properties/conclusionSummary/pattern").asText()).contains("\\S");
+        assertThat(schema.at("/properties/claims/items/additionalProperties").asBoolean()).isFalse();
+        assertThat(schema.at("/properties/claims/items/required")).extracting(JsonNode::asText)
+                .containsExactly("claimNo", "claimType", "claimText", "citationNos");
+        assertThat(schema.at("/properties/claims/items/properties/claimText/pattern").asText()).contains("\\S");
+        assertThat(schema.at("/properties/actionSteps/items/pattern").asText()).contains("\\S");
+        assertThat(schema.at("/properties/evidenceChecklist/items/pattern").asText()).contains("\\S");
+        assertThat(schema.at("/properties/cautions/items/pattern").asText()).contains("\\S");
+        assertThat(schema.at("/properties/claims/items/allOf/0/then/properties/citationNos/minItems").asInt())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void rejectsMalformedUnknownAndMissingProviderFieldsWithoutEchoingThem() {
         assertProtocolFailure("not json");
         assertProtocolFailure("{\"conclusionSummary\":\"x\",\"actionSteps\":[],\"evidenceChecklist\":[],\"cautions\":[]}");
         assertProtocolFailure(validJson().replace("\"cautions\":[]", "\"cautions\":[],\"providerSource\":\"secret\""));
+        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[1],\"nested\":{}"));
         assertProtocolFailure(validJson().replace("\"claimNo\":1", "\"claimNo\":null"));
+    }
+
+    @Test
+    void rejectsEachMissingClaimField() {
+        for (String missingField : List.of("claimNo", "claimType", "claimText", "citationNos")) {
+            ObjectNode root = root(validJson());
+            ((ObjectNode) root.withArray("claims").get(0)).remove(missingField);
+            assertProtocolFailure(write(root));
+        }
+    }
+
+    @Test
+    void rejectsScalarCoercionAndWrongJsonTypesWithoutEchoingProviderContent() {
+        assertProtocolFailure(validJson().replace("\"claimNo\":1", "\"claimNo\":1.9"));
+        assertProtocolFailure(validJson().replace("\"claimNo\":1", "\"claimNo\":\"1\""));
+        assertProtocolFailure(validJson().replace("\"conclusionSummary\":\"Valid conclusion\"", "\"conclusionSummary\":123"));
+        assertProtocolFailure(validJson().replace("\"claimText\":\"Conclusion claim\"", "\"claimText\":true"));
+        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":\"1\""));
+        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":null"));
+        assertProtocolFailure(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[null]"));
     }
 
     @Test
@@ -53,9 +96,25 @@ class StructuredLegalAnswerParserTest {
     void enforcesServerBoundedStringAndListLimits() {
         String tooLong = "x".repeat(StructuredLegalAnswerParser.MAX_CLAIM_TEXT_CHARS + 1);
         assertProtocolFailure(validJson().replace("Conclusion claim", tooLong));
-        assertProtocolFailure(validJson().replace("\"actionSteps\":[]", "\"actionSteps\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"]"));
-        assertProtocolFailure(validJson().replace("\"actionSteps\":[]", "\"actionSteps\":[\"" + "x".repeat(StructuredLegalAnswerParser.MAX_LIST_ITEM_CHARS + 1) + "\"]"));
         assertProtocolFailure(validJson().replace("Valid conclusion", "x".repeat(StructuredLegalAnswerParser.MAX_CONCLUSION_CHARS + 1)));
+        assertProtocolFailure(validJson().replace("\"actionSteps\":[]", "\"actionSteps\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"]"));
+        assertProtocolFailure(validJson().replace("\"evidenceChecklist\":[]", "\"evidenceChecklist\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\"]"));
+        assertProtocolFailure(validJson().replace("\"cautions\":[]", "\"cautions\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"]"));
+        assertProtocolFailure(validJson().replace("\"actionSteps\":[]", "\"actionSteps\":[\"" + "x".repeat(StructuredLegalAnswerParser.MAX_LIST_ITEM_CHARS + 1) + "\"]"));
+        assertProtocolFailure(validJson().replace("\"evidenceChecklist\":[]", "\"evidenceChecklist\":[\"" + "x".repeat(StructuredLegalAnswerParser.MAX_LIST_ITEM_CHARS + 1) + "\"]"));
+    }
+
+    @Test
+    void rejectsExcessiveClaimCounts() {
+        ObjectNode root = root(validJson());
+        ArrayNode claims = root.withArray("claims");
+        while (claims.size() <= StructuredLegalAnswerParser.MAX_CLAIMS) {
+            ObjectNode copy = ((ObjectNode) claims.get(0)).deepCopy();
+            copy.put("claimNo", claims.size() + 1);
+            claims.add(copy);
+        }
+
+        assertProtocolFailure(write(root));
     }
 
     private void assertProtocolFailure(String raw) {
@@ -63,6 +122,26 @@ class StructuredLegalAnswerParserTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("invalid structured legal answer")
                 .satisfies(ex -> assertThat(ex.getMessage()).doesNotContain(raw));
+    }
+
+    private ObjectNode root(String raw) {
+        return (ObjectNode) read(raw);
+    }
+
+    private JsonNode read(String raw) {
+        try {
+            return json.readTree(raw);
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    private String write(JsonNode node) {
+        try {
+            return json.writeValueAsString(node);
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     private String validJson() {
