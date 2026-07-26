@@ -1,0 +1,279 @@
+package com.laborlaw.ragkbdemo.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.laborlaw.ragkbdemo.config.QaAskProperties;
+import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
+import com.laborlaw.ragkbdemo.domain.qa.QaAskCommand;
+import com.laborlaw.ragkbdemo.domain.qa.QaAskPreparation;
+import com.laborlaw.ragkbdemo.domain.qa.QaAskResult;
+import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
+import com.laborlaw.ragkbdemo.entity.AiPrompt;
+import com.laborlaw.ragkbdemo.entity.AiPromptVersion;
+import com.laborlaw.ragkbdemo.entity.QaAnswer;
+import com.laborlaw.ragkbdemo.entity.QaMessage;
+import com.laborlaw.ragkbdemo.entity.QaSession;
+import com.laborlaw.ragkbdemo.exception.ApiOperationException;
+import com.laborlaw.ragkbdemo.mapper.AiGenerationRunMapper;
+import com.laborlaw.ragkbdemo.mapper.AiPromptMapper;
+import com.laborlaw.ragkbdemo.mapper.AiPromptVersionMapper;
+import com.laborlaw.ragkbdemo.mapper.QaAnswerMapper;
+import com.laborlaw.ragkbdemo.mapper.QaMessageMapper;
+import com.laborlaw.ragkbdemo.mapper.QaSessionMapper;
+import com.laborlaw.ragkbdemo.security.QuestionRedactor;
+import com.laborlaw.ragkbdemo.security.SessionTokenService;
+import com.laborlaw.ragkbdemo.support.PublicIdGenerator;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+@Service
+public class QaAskPreparationService {
+    private static final String PROMPT_CODE = "LABOR_LAW_QA";
+    private static final String CONFIGURATION_UNAVAILABLE = "QA generation configuration is unavailable";
+    private static final String PERSISTED_STATE_UNAVAILABLE = "QA persisted state is unavailable";
+
+    private final TransactionTemplate transactionTemplate;
+    private final QaSessionMapper sessionMapper;
+    private final QaMessageMapper messageMapper;
+    private final QaAnswerMapper answerMapper;
+    private final AiGenerationRunMapper generationRunMapper;
+    private final AiPromptMapper promptMapper;
+    private final AiPromptVersionMapper promptVersionMapper;
+    private final SessionTokenService tokenService;
+    private final QuestionRedactor questionRedactor;
+    private final PublicIdGenerator publicIdGenerator;
+    private final QaAskProperties properties;
+
+    public QaAskPreparationService(
+            TransactionTemplate transactionTemplate,
+            QaSessionMapper sessionMapper,
+            QaMessageMapper messageMapper,
+            QaAnswerMapper answerMapper,
+            AiGenerationRunMapper generationRunMapper,
+            AiPromptMapper promptMapper,
+            AiPromptVersionMapper promptVersionMapper,
+            SessionTokenService tokenService,
+            QuestionRedactor questionRedactor,
+            PublicIdGenerator publicIdGenerator,
+            QaAskProperties properties) {
+        this.transactionTemplate = transactionTemplate;
+        this.sessionMapper = sessionMapper;
+        this.messageMapper = messageMapper;
+        this.answerMapper = answerMapper;
+        this.generationRunMapper = generationRunMapper;
+        this.promptMapper = promptMapper;
+        this.promptVersionMapper = promptVersionMapper;
+        this.tokenService = tokenService;
+        this.questionRedactor = questionRedactor;
+        this.publicIdGenerator = publicIdGenerator;
+        this.properties = properties;
+    }
+
+    public QaAskPreparation prepare(QaAskCommand command) {
+        for (int attempt = 1; attempt <= properties.getSequenceRetries(); attempt++) {
+            try {
+                QaAskPreparation preparation = transactionTemplate.execute(status -> prepareOnce(command));
+                if (preparation == null) {
+                    throw new ApiOperationException(500, PERSISTED_STATE_UNAVAILABLE);
+                }
+                return preparation;
+            } catch (DuplicateKeyException exception) {
+                if (!isSequenceConflict(exception) || attempt == properties.getSequenceRetries()) {
+                    throw exception;
+                }
+            }
+        }
+        throw new IllegalStateException("Unreachable QA preparation retry state");
+    }
+
+    private QaAskPreparation prepareOnce(QaAskCommand command) {
+        if (command.sessionId() == null) {
+            PromptConfiguration prompt = currentPrompt();
+            return prepareNewSession(command, prompt);
+        }
+        return prepareExistingSession(command);
+    }
+
+    private QaAskPreparation prepareNewSession(QaAskCommand command, PromptConfiguration prompt) {
+        SessionTokenService.SessionToken issued = tokenService.issue();
+        if (issued == null || issued.rawToken() == null || issued.sha256() == null) {
+            throw new ApiOperationException(503, CONFIGURATION_UNAVAILABLE);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        QaSession session = new QaSession();
+        session.setPublicId(publicIdGenerator.nextId());
+        session.setAccountId(null);
+        session.setAccessTokenHash(issued.sha256());
+        session.setSourceChannel("WEB");
+        session.setStatus("ACTIVE");
+        session.setLastActiveAt(now);
+        session.setExpiresAt(now.plusDays(properties.getSessionDays()));
+        sessionMapper.insert(session);
+        requireId(session.getId());
+        return createPreparation(command, session, issued.rawToken(), prompt, now);
+    }
+
+    private QaAskPreparation prepareExistingSession(QaAskCommand command) {
+        if (command.sessionToken() == null) {
+            throw new ApiOperationException(401, "Session token is required");
+        }
+        QaSession session = sessionMapper.selectByPublicIdForUpdate(command.sessionId());
+        if (session == null || !tokenService.matches(command.sessionToken(), session.getAccessTokenHash())) {
+            throw new ApiOperationException(403, "Session access denied");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (!"ACTIVE".equals(session.getStatus()) || session.getExpiresAt() == null
+                || !session.getExpiresAt().isAfter(now)) {
+            throw new ApiOperationException(403, "Session is unavailable");
+        }
+        QaMessage existingQuestion = messageMapper.selectIdempotentQuestion(
+                session.getId(), command.clientRequestId());
+        if (existingQuestion != null) {
+            return existingPreparation(session, existingQuestion);
+        }
+        return createPreparation(command, session, null, currentPrompt(), now);
+    }
+
+    private QaAskPreparation createPreparation(
+            QaAskCommand command,
+            QaSession session,
+            String issuedToken,
+            PromptConfiguration prompt,
+            LocalDateTime now) {
+        int maxSequence = messageMapper.selectMaxSequence(session.getId());
+        String redactedQuestion = questionRedactor.redact(command.question());
+        if (redactedQuestion == null || redactedQuestion.isBlank()) {
+            throw new ApiOperationException(400, "Question is unavailable after redaction");
+        }
+
+        QaMessage question = new QaMessage();
+        question.setSessionId(session.getId());
+        question.setSeqNo(maxSequence + 1);
+        question.setClientRequestId(command.clientRequestId());
+        question.setRole("USER");
+        question.setContentRedacted(redactedQuestion);
+        question.setPiiDetected(!redactedQuestion.equals(command.question()));
+        messageMapper.insert(question);
+        requireId(question.getId());
+
+        QaMessage assistant = new QaMessage();
+        assistant.setSessionId(session.getId());
+        assistant.setSeqNo(maxSequence + 2);
+        assistant.setRole("ASSISTANT");
+        assistant.setContentRedacted("");
+        assistant.setPiiDetected(false);
+        messageMapper.insert(assistant);
+        requireId(assistant.getId());
+
+        QaAnswer answer = new QaAnswer();
+        answer.setPublicId(publicIdGenerator.nextId());
+        answer.setMessageId(assistant.getId());
+        answer.setQuestionMessageId(question.getId());
+        answer.setAnswerStatus("GENERATING");
+        answerMapper.insert(answer);
+        requireId(answer.getId());
+
+        AiGenerationRun run = new AiGenerationRun();
+        run.setRunKey(publicIdGenerator.nextId());
+        run.setSessionId(session.getId());
+        run.setQuestionMessageId(question.getId());
+        run.setAnswerId(answer.getId());
+        run.setPromptVersionId(prompt.version().getId());
+        run.setModelProvider("PENDING");
+        run.setModelName("PENDING");
+        run.setStatus("RUNNING");
+        run.setRetrievedChunkCount(0);
+        run.setInputTokens(0);
+        run.setOutputTokens(0);
+        run.setLatencyMs(0);
+        run.setStartedAt(now);
+        generationRunMapper.insert(run);
+        requireId(run.getId());
+
+        session.setLastActiveAt(now);
+        sessionMapper.updateById(session);
+
+        return new QaAskPreparation(
+                session.getId(), session.getPublicId(), issuedToken,
+                question.getId(), assistant.getId(), answer.getId(), answer.getPublicId(),
+                run.getId(), prompt.version().getId(), prompt.version().getTemplateText(),
+                redactedQuestion, QaAskPreparation.Disposition.NEW, null);
+    }
+
+    private QaAskPreparation existingPreparation(QaSession session, QaMessage question) {
+        QaAnswer answer = answerMapper.selectOne(new LambdaQueryWrapper<QaAnswer>()
+                .eq(QaAnswer::getQuestionMessageId, question.getId())
+                .last("LIMIT 1"));
+        if (answer == null || answer.getMessageId() == null) {
+            throw new ApiOperationException(500, PERSISTED_STATE_UNAVAILABLE);
+        }
+        QaMessage assistant = messageMapper.selectById(answer.getMessageId());
+        AiGenerationRun run = generationRunMapper.selectOne(new LambdaQueryWrapper<AiGenerationRun>()
+                .eq(AiGenerationRun::getAnswerId, answer.getId())
+                .last("LIMIT 1"));
+        if (assistant == null || run == null || run.getPromptVersionId() == null) {
+            throw new ApiOperationException(500, PERSISTED_STATE_UNAVAILABLE);
+        }
+        AiPromptVersion version = promptVersionMapper.selectById(run.getPromptVersionId());
+        if (version == null || version.getTemplateText() == null || version.getTemplateText().isBlank()) {
+            throw new ApiOperationException(500, PERSISTED_STATE_UNAVAILABLE);
+        }
+        QaAnswerStatus status;
+        try {
+            status = QaAnswerStatus.valueOf(answer.getAnswerStatus());
+        } catch (RuntimeException exception) {
+            throw new ApiOperationException(500, PERSISTED_STATE_UNAVAILABLE);
+        }
+        QaAskPreparation.Disposition disposition = status == QaAnswerStatus.GENERATING
+                ? QaAskPreparation.Disposition.GENERATING
+                : QaAskPreparation.Disposition.TERMINAL;
+        QaAskResult result = new QaAskResult(
+                session.getPublicId(), null, answer.getPublicId(), status,
+                answer.getConclusionSummary(), List.of(), List.of(), List.of(),
+                answer.getDisclaimerText(), List.of(), false, null);
+        return new QaAskPreparation(
+                session.getId(), session.getPublicId(), null,
+                question.getId(), assistant.getId(), answer.getId(), answer.getPublicId(),
+                run.getId(), run.getPromptVersionId(), version.getTemplateText(),
+                question.getContentRedacted(), disposition, result);
+    }
+
+    private PromptConfiguration currentPrompt() {
+        AiPrompt prompt = promptMapper.selectOne(new LambdaQueryWrapper<AiPrompt>()
+                .eq(AiPrompt::getPromptCode, PROMPT_CODE)
+                .last("LIMIT 1"));
+        if (prompt == null || !"ACTIVE".equals(prompt.getStatus()) || prompt.getCurrentVersionId() == null) {
+            throw new ApiOperationException(503, CONFIGURATION_UNAVAILABLE);
+        }
+        AiPromptVersion version = promptVersionMapper.selectById(prompt.getCurrentVersionId());
+        if (version == null || !prompt.getId().equals(version.getPromptId())
+                || !"ACTIVE".equals(version.getStatus())
+                || version.getTemplateText() == null || version.getTemplateText().isBlank()) {
+            throw new ApiOperationException(503, CONFIGURATION_UNAVAILABLE);
+        }
+        return new PromptConfiguration(prompt, version);
+    }
+
+    private boolean isSequenceConflict(DuplicateKeyException exception) {
+        Throwable current = exception;
+        while (current != null) {
+            String message = current.getMessage();
+            if (message != null && message.toLowerCase().contains("uk_session_seq")) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private void requireId(Long id) {
+        if (id == null || id <= 0) {
+            throw new ApiOperationException(500, PERSISTED_STATE_UNAVAILABLE);
+        }
+    }
+
+    private record PromptConfiguration(AiPrompt prompt, AiPromptVersion version) { }
+}
