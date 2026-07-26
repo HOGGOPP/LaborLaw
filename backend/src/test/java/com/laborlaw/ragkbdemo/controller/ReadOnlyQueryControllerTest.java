@@ -1,7 +1,7 @@
 package com.laborlaw.ragkbdemo.controller;
 
-import com.laborlaw.ragkbdemo.config.AdminAccessInterceptor;
-import com.laborlaw.ragkbdemo.config.AdminAuditInterceptor;
+import com.laborlaw.ragkbdemo.config.AdminAccountRegistry;
+import com.laborlaw.ragkbdemo.config.WebMvcConfig;
 import com.laborlaw.ragkbdemo.dto.KbChunkRefQueryDTO;
 import com.laborlaw.ragkbdemo.dto.KbDocumentQueryDTO;
 import com.laborlaw.ragkbdemo.dto.QaCitationQueryDTO;
@@ -20,6 +20,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
@@ -35,16 +37,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest({KnowledgeSourceController.class, QaRecordController.class, QaCitationController.class})
+@Import({WebMvcConfig.class, AdminAccountRegistry.class})
+@TestPropertySource(properties = "app.admin.accounts=reader|read-only-token|KNOWLEDGE_READ")
 class ReadOnlyQueryControllerTest {
+
+    private static final String READ_TOKEN = "read-only-token";
 
     @Autowired
     private MockMvc mockMvc;
-
-    @MockBean
-    private AdminAccessInterceptor adminAccessInterceptor;
-
-    @MockBean
-    private AdminAuditInterceptor adminAuditInterceptor;
 
     @MockBean
     private KnowledgeSourceService knowledgeSourceService;
@@ -151,7 +151,7 @@ class ReadOnlyQueryControllerTest {
         when(qaRecordService.pageRecords(any(QaRecordQueryDTO.class)))
                 .thenReturn(new PageVO<>(List.of(record), 1L, 3L, 15L, 1L));
 
-        mockMvc.perform(get("/api/admin/qa/records")
+        mockMvc.perform(get("/api/admin/qa/records").header("X-Admin-Token", READ_TOKEN)
                         .param("answer_status", "COMPLETED")
                         .param("topic_id", "6")
                         .param("page_no", "3")
@@ -188,7 +188,7 @@ class ReadOnlyQueryControllerTest {
         when(qaCitationService.pageCitations(any(QaCitationQueryDTO.class)))
                 .thenReturn(new PageVO<>(List.of(citation), 1L, 1L, 10L, 1L));
 
-        mockMvc.perform(get("/api/admin/qa/citations")
+        mockMvc.perform(get("/api/admin/qa/citations").header("X-Admin-Token", READ_TOKEN)
                         .param("claim_id", "5")
                         .param("document_version_id", "4")
                         .param("chunk_ref_id", "3")
@@ -208,5 +208,13 @@ class ReadOnlyQueryControllerTest {
         assertThat(query.getChunkRefId()).isEqualTo(3L);
         assertThat(query.getPageNo()).isEqualTo(1L);
         assertThat(query.getPageSize()).isEqualTo(10L);
+    }
+    @Test
+    void qaAdminRoutesRequireReadTokenAndOldPathsAreNotMapped() throws Exception {
+        mockMvc.perform(get("/api/admin/qa/records")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/admin/qa/citations").header("X-Admin-Token", "wrong-token"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/qa/records").header("X-Admin-Token", READ_TOKEN)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/qa/citations").header("X-Admin-Token", READ_TOKEN)).andExpect(status().isNotFound());
     }
 }

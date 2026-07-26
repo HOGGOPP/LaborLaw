@@ -9,6 +9,7 @@ import com.laborlaw.ragkbdemo.security.QaQuestionPolicy;
 import org.springframework.stereotype.Service;
 import java.time.*;
 import java.util.List;
+import java.util.function.Supplier;
 
 @Service
 public class QaAskService {
@@ -24,18 +25,18 @@ public class QaAskService {
  public QaAskResult ask(QaAskCommand command) {
   QaAskPreparation prep=preparationService.prepare(command);
   if (prep.hasPersistedResult()) return prep.persistedResult();
-  if (policy.evaluate(prep.redactedQuestion()) == QaQuestionPolicy.Decision.REFUSE) return completionService.refused(prep,"PROHIBITED_ASSISTANCE");
+  if (policy.evaluate(prep.redactedQuestion()) == QaQuestionPolicy.Decision.REFUSE) return terminal(prep, () -> completionService.refused(prep,"PROHIBITED_ASSISTANCE"));
   RagRetrievalResult retrieval;
   try { retrieval=retrievalService.retrieve(new RagRetrievalRequest(prep.redactedQuestion(),properties.getTopK(),properties.getMinScore(),command.jurisdictionCode(),command.asOfDate())); }
-  catch (RagRetrievalException ex) { throw failure(prep,QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE,503); }
+  catch (RagRetrievalException ex) { throw failure(prep,retrievalDiagnostic(ex.getDiagnosticCode()),503); }
   if (retrieval.degraded()) throw failure(prep,"EMBEDDING_UNAVAILABLE".equals(retrieval.diagnosticCode()) ? QaAskDiagnostic.RETRIEVAL_EMBEDDING_UNAVAILABLE : QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE,503);
-  if (retrieval.hits().isEmpty()) return completionService.insufficient(prep);
+  if (retrieval.hits().isEmpty()) return terminal(prep, () -> completionService.insufficient(prep));
   EvidenceContext context;
   try { context=contextFactory.create(retrieval.hits()); } catch (IllegalArgumentException ex) { throw failure(prep,QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE,503); }
-  if (context.blocks().isEmpty()) return completionService.insufficient(prep);
+  if (context.blocks().isEmpty()) return terminal(prep, () -> completionService.insufficient(prep));
   Instant started=Instant.now(); ChatGenerationResponse generated;
   try { generated=chatGateway.generate(new ChatGenerationRequest(prep.promptTemplate(),prep.redactedQuestion(),context.blocks().stream().map(EvidenceContext.Block::renderedText).toList(),parser.responseSchema(),prep.answerId())); }
-  catch (ChatGenerationException ex) { throw failure(prep,chatDiagnostic(ex.getDiagnosticCode()),chatStatus(ex.getDiagnosticCode())); }
+  catch (ChatGenerationException ex) { QaAskDiagnostic diagnostic = chatDiagnostic(ex.getDiagnosticCode()); throw failure(prep,diagnostic,chatStatus(diagnostic)); }
   StructuredLegalAnswer answer;
   try { answer=parser.parse(generated.rawText(),context); } catch (IllegalArgumentException ex) { throw failure(prep,QaAskDiagnostic.ANSWER_STRUCTURE_INVALID,502); }
   try { return completionService.complete(prep,answer,context,generated,Duration.between(started,Instant.now())); }
@@ -47,6 +48,11 @@ public class QaAskService {
   return new QaAskException(status,code.name(),FAILED_MESSAGE,result);
  }
  private QaAskResult safeResult(QaAskPreparation p,QaAskDiagnostic code) { return new QaAskResult(p.sessionId(),p.issuedSessionToken(),p.answerId(),QaAnswerStatus.FAILED,FAILED_MESSAGE,List.of(),List.of(),List.of(),StructuredLegalAnswer.FIXED_DISCLAIMER,List.of(),true,code.name()); }
+ private QaAskResult terminal(QaAskPreparation prep, Supplier<QaAskResult> action) {
+  try { return action.get(); }
+  catch (RuntimeException ignored) { throw new QaAskException(500,QaAskDiagnostic.QA_PERSISTENCE_FAILED.name(),FAILED_MESSAGE,safeResult(prep,QaAskDiagnostic.QA_PERSISTENCE_FAILED)); }
+ }
+ private QaAskDiagnostic retrievalDiagnostic(String raw) { return "EMBEDDING_UNAVAILABLE".equals(raw) ? QaAskDiagnostic.RETRIEVAL_EMBEDDING_UNAVAILABLE : QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE; }
  private QaAskDiagnostic chatDiagnostic(String raw) { try { return QaAskDiagnostic.valueOf(raw); } catch (RuntimeException ignored) { return QaAskDiagnostic.CHAT_PROTOCOL_ERROR; } }
- private int chatStatus(String raw) { return "CHAT_PROTOCOL_ERROR".equals(raw) ? 502 : 503; }
+ private int chatStatus(QaAskDiagnostic diagnostic) { return diagnostic == QaAskDiagnostic.CHAT_PROTOCOL_ERROR ? 502 : 503; }
 }

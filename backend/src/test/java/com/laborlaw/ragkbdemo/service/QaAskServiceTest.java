@@ -1,11 +1,34 @@
 package com.laborlaw.ragkbdemo.service;
 
+import com.laborlaw.ragkbdemo.config.QaAskProperties;
+import com.laborlaw.ragkbdemo.domain.qa.*;
+import com.laborlaw.ragkbdemo.exception.QaAskException;
+import com.laborlaw.ragkbdemo.rag.generation.*;
+import com.laborlaw.ragkbdemo.rag.retrieval.*;
+import com.laborlaw.ragkbdemo.security.QaQuestionPolicy;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.*;
 import org.springframework.transaction.annotation.Transactional;
-import static org.assertj.core.api.Assertions.assertThat;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import java.time.LocalDate;
+import java.util.List;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class QaAskServiceTest {
- @Test void orchestrationEntryPointIsNotTransactional() throws Exception {
-  assertThat(QaAskService.class.getMethod("ask", com.laborlaw.ragkbdemo.domain.qa.QaAskCommand.class).getAnnotation(Transactional.class)).isNull();
- }
+ @Mock QaAskPreparationService preparation; @Mock QaQuestionPolicy policy; @Mock LegalRetrievalService retrieval; @Mock EvidenceContextFactory contextFactory; @Mock ChatGenerationGateway chat; @Mock StructuredLegalAnswerParser parser; @Mock QaAnswerCompletionService completion;
+ QaAskProperties properties=new QaAskProperties(); QaAskService service; QaAskCommand command=new QaAskCommand(null,"request-1","sensitive question","CN",LocalDate.now(),"raw-token");
+ @BeforeEach void setup(){ MockitoAnnotations.openMocks(this); service=new QaAskService(preparation,policy,retrieval,contextFactory,chat,parser,completion,properties); when(parser.responseSchema()).thenReturn("{}"); when(preparation.prepare(any())).thenReturn(prep(QaAskPreparation.Disposition.NEW,null)); }
+ @Test void entryPointHasNoTransaction() throws Exception { assertThat(QaAskService.class.getMethod("ask",QaAskCommand.class).getAnnotation(Transactional.class)).isNull(); }
+ @Test void terminalAndGeneratingDuplicatesReturnWithoutExternalCalls(){ QaAskResult terminal=result(QaAnswerStatus.COMPLETED,false,null); when(preparation.prepare(any())).thenReturn(prep(QaAskPreparation.Disposition.TERMINAL,terminal)); assertThat(service.ask(command)).isSameAs(terminal); when(preparation.prepare(any())).thenReturn(prep(QaAskPreparation.Disposition.GENERATING,result(QaAnswerStatus.GENERATING,false,null))); service.ask(command); verifyNoInteractions(policy,retrieval,chat); }
+ @Test void refusalAndEmptyEvidenceSkipExternalChat(){ when(policy.evaluate(anyString())).thenReturn(QaQuestionPolicy.Decision.REFUSE); when(completion.refused(any(),anyString())).thenReturn(result(QaAnswerStatus.REFUSED,false,null)); assertThat(service.ask(command).status()).isEqualTo(QaAnswerStatus.REFUSED); verifyNoInteractions(retrieval,chat); reset(policy,retrieval,chat,completion); when(policy.evaluate(anyString())).thenReturn(QaQuestionPolicy.Decision.CONTINUE); when(retrieval.retrieve(any())).thenReturn(RagRetrievalResult.success(List.of())); when(completion.insufficient(any())).thenReturn(result(QaAnswerStatus.INSUFFICIENT,false,null)); assertThat(service.ask(command).status()).isEqualTo(QaAnswerStatus.INSUFFICIENT); verifyNoInteractions(chat); }
+ @Test void degradedAndRetrievalFailuresBecomeSafe503(){ when(policy.evaluate(anyString())).thenReturn(QaQuestionPolicy.Decision.CONTINUE); when(retrieval.retrieve(any())).thenReturn(RagRetrievalResult.degraded("EMBEDDING_UNAVAILABLE")); when(completion.fail(any(),eq(QaAskDiagnostic.RETRIEVAL_EMBEDDING_UNAVAILABLE),eq(503))).thenReturn(result(QaAnswerStatus.FAILED,true,"RETRIEVAL_EMBEDDING_UNAVAILABLE")); QaAskException ex=catchThrowableOfType(()->service.ask(command),QaAskException.class); assertThat(ex.getStatusCode()).isEqualTo(503); assertThat(ex.getCause()).isNull(); reset(retrieval,completion); when(retrieval.retrieve(any())).thenThrow(new RagRetrievalException("SEARCH_UNAVAILABLE","provider body sensitive")); when(completion.fail(any(),eq(QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE),eq(503))).thenReturn(result(QaAnswerStatus.FAILED,true,"RETRIEVAL_SEARCH_UNAVAILABLE")); assertThat(catchThrowableOfType(()->service.ask(command),QaAskException.class).getStatusCode()).isEqualTo(503); }
+ @Test void acceptedEvidenceCallsChatOutsideTransactionAndCompletes(){ when(policy.evaluate(anyString())).thenReturn(QaQuestionPolicy.Decision.CONTINUE); RagRetrievalHit hit=hit(); when(retrieval.retrieve(any())).thenAnswer(x->{assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse(); return RagRetrievalResult.success(List.of(hit));}); EvidenceContext context=new EvidenceContext(List.of(new EvidenceContext.Block(1,hit,"[1] trusted context"))); when(contextFactory.create(any())).thenReturn(context); when(chat.generate(any())).thenAnswer(x->{assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse(); return new ChatGenerationResponse("{}","model","stop",1,1);}); StructuredLegalAnswer answer=new StructuredLegalAnswer("answer",List.of(),List.of(),List.of(),List.of(),StructuredLegalAnswer.FIXED_DISCLAIMER); when(parser.parse("{}",context)).thenReturn(answer); when(completion.complete(any(),same(answer),same(context),any(),any())).thenReturn(result(QaAnswerStatus.COMPLETED,false,null)); assertThat(service.ask(command).status()).isEqualTo(QaAnswerStatus.COMPLETED); verify(chat,times(1)).generate(argThat(r->r.contextBlocks().get(0).startsWith("[1]"))); }
+ @Test void invalidStructureAndChatMatrixAreSafe(){ when(policy.evaluate(anyString())).thenReturn(QaQuestionPolicy.Decision.CONTINUE); EvidenceContext c=context(); when(retrieval.retrieve(any())).thenReturn(RagRetrievalResult.success(List.of(hit()))); when(contextFactory.create(any())).thenReturn(c); when(chat.generate(any())).thenReturn(new ChatGenerationResponse("bad","m","stop",0,0)); when(parser.parse(anyString(),same(c))).thenThrow(new IllegalArgumentException("provider body")); when(completion.fail(any(),eq(QaAskDiagnostic.ANSWER_STRUCTURE_INVALID),eq(502))).thenReturn(result(QaAnswerStatus.FAILED,true,"ANSWER_STRUCTURE_INVALID")); assertThat(catchThrowableOfType(()->service.ask(command),QaAskException.class).getStatusCode()).isEqualTo(502); reset(chat,parser,completion); when(parser.responseSchema()).thenReturn("{}"); when(chat.generate(any())).thenThrow(new ChatGenerationException("CHAT_EMPTY_RESPONSE","provider body")); when(completion.fail(any(),eq(QaAskDiagnostic.CHAT_PROTOCOL_ERROR),eq(502))).thenReturn(result(QaAnswerStatus.FAILED,true,"CHAT_PROTOCOL_ERROR")); assertThat(catchThrowableOfType(()->service.ask(command),QaAskException.class).getStatusCode()).isEqualTo(502); }
+ private QaAskPreparation prep(QaAskPreparation.Disposition d,QaAskResult stored){ return new QaAskPreparation(1,"0123456789ABCDEFGHJKMNPQRS",null,2,3,4,"0123456789ABCDEFGHJKMNPQRS",5,6,"prompt","safe question",d,stored); }
+ private QaAskResult result(QaAnswerStatus s,boolean degraded,String diagnostic){ return new QaAskResult("0123456789ABCDEFGHJKMNPQRS",null,"0123456789ABCDEFGHJKMNPQRS",s,"answer",List.of(),List.of(),List.of(),StructuredLegalAnswer.FIXED_DISCLAIMER,List.of(),degraded,diagnostic); }
+ private RagRetrievalHit hit(){return new RagRetrievalHit(1L,2L,.9,"title","label","section","article","url","quote",1,null,null);}
+ private EvidenceContext context(){RagRetrievalHit h=hit();return new EvidenceContext(List.of(new EvidenceContext.Block(1,h,"[1] trusted context")));}
 }
