@@ -145,7 +145,7 @@ class ChatGenerationGatewayTest {
         startServer(503, sensitiveProviderBody);
         ChatGenerationGateway gateway = gateway(properties(baseUrl(), "chat-model", "top-secret-key"));
 
-        assertSafeFailure(gateway, "CHAT_HTTP_ERROR", "chat service returned a non-success status",
+        assertSafeFailure(gateway, "CHAT_UNAVAILABLE", "chat service returned a non-success status",
                 sensitiveProviderBody, "top-secret-key", "question text");
     }
 

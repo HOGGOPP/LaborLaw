@@ -139,7 +139,7 @@ class ReadOnlyQueryControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/qa/records returns paged QA records with question field and passes filters")
+    @DisplayName("GET /api/admin/qa/records returns paged QA records with question field and passes filters")
     void pageQaRecordsReturnsPagedRecordsWithQuestionFieldAndPassesFilters() throws Exception {
         QaRecordVO record = new QaRecordVO();
         record.setId(7L);
@@ -151,7 +151,7 @@ class ReadOnlyQueryControllerTest {
         when(qaRecordService.pageRecords(any(QaRecordQueryDTO.class)))
                 .thenReturn(new PageVO<>(List.of(record), 1L, 3L, 15L, 1L));
 
-        mockMvc.perform(get("/api/qa/records")
+        mockMvc.perform(get("/api/admin/qa/records")
                         .param("answer_status", "COMPLETED")
                         .param("topic_id", "6")
                         .param("page_no", "3")
@@ -172,7 +172,7 @@ class ReadOnlyQueryControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/qa/citations returns paged citations and passes filters")
+    @DisplayName("GET /api/admin/qa/citations returns paged citations and passes filters")
     void pageQaCitationsReturnsPagedCitationsAndPassesFilters() throws Exception {
         QaCitationVO citation = new QaCitationVO();
         citation.setId(6L);
@@ -188,7 +188,7 @@ class ReadOnlyQueryControllerTest {
         when(qaCitationService.pageCitations(any(QaCitationQueryDTO.class)))
                 .thenReturn(new PageVO<>(List.of(citation), 1L, 1L, 10L, 1L));
 
-        mockMvc.perform(get("/api/qa/citations")
+        mockMvc.perform(get("/api/admin/qa/citations")
                         .param("claim_id", "5")
                         .param("document_version_id", "4")
                         .param("chunk_ref_id", "3")

@@ -24,7 +24,6 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
     private static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(3);
     private static final String CONFIGURATION_ERROR = "CHAT_CONFIGURATION_ERROR";
     private static final String TIMEOUT_ERROR = "CHAT_TIMEOUT";
-    private static final String HTTP_ERROR = "CHAT_HTTP_ERROR";
     private static final String EMPTY_RESPONSE_ERROR = "CHAT_EMPTY_RESPONSE";
     private static final String PROTOCOL_ERROR = "CHAT_PROTOCOL_ERROR";
 
@@ -86,7 +85,7 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new ChatGenerationException(
-                        HTTP_ERROR, "chat service returned a non-success status");
+                        statusDiagnostic(response.statusCode()), "chat service returned a non-success status");
             }
             return parse(response.body());
         } catch (ChatGenerationException ex) {
@@ -196,6 +195,12 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
             throw new ChatGenerationException(
                     CONFIGURATION_ERROR, "chat endpoint is invalid");
         }
+    }
+
+    private String statusDiagnostic(int status) {
+        if (status == 429) return "CHAT_RATE_LIMITED";
+        if (status == 408 || status >= 500) return "CHAT_UNAVAILABLE";
+        return PROTOCOL_ERROR;
     }
 
     private ChatGenerationException protocolError() {

@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/qa")
+@RequestMapping("/api/admin/qa")
 public class QaCitationController {
 
     private final QaCitationService qaCitationService;

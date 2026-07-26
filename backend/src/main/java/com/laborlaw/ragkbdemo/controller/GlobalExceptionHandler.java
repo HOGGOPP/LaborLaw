@@ -3,6 +3,8 @@ package com.laborlaw.ragkbdemo.controller;
 import com.laborlaw.ragkbdemo.exception.AdminAuthException;
 import com.laborlaw.ragkbdemo.exception.ApiOperationException;
 import com.laborlaw.ragkbdemo.exception.EsOperationException;
+import com.laborlaw.ragkbdemo.exception.QaAskException;
+import com.laborlaw.ragkbdemo.vo.QaAskResultVO;
 import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionJobView;
 import com.laborlaw.ragkbdemo.ingestion.LegacyKnowledgeIngestionException;
 import com.laborlaw.ragkbdemo.vo.ApiResponse;
@@ -44,6 +46,12 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<Void> handleRequestParameterError(Exception ex) {
         return ApiResponse.error(400, "请求参数格式不正确", null);
+    }
+
+    @ExceptionHandler(QaAskException.class)
+    public ResponseEntity<ApiResponse<QaAskResultVO>> handleQaAsk(QaAskException ex) {
+        return ResponseEntity.status(ex.getStatusCode())
+                .body(ApiResponse.error(ex.getStatusCode(), ex.getMessage(), QaAskController.toVo(ex.getResult())));
     }
 
     @ExceptionHandler(AdminAuthException.class)
