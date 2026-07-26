@@ -3,6 +3,8 @@ package com.laborlaw.ragkbdemo.service;
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.domain.qa.*;
 import com.laborlaw.ragkbdemo.exception.QaAskException;
+import com.laborlaw.ragkbdemo.exception.ApiOperationException;
+import org.springframework.dao.DataAccessException;
 import com.laborlaw.ragkbdemo.rag.generation.*;
 import com.laborlaw.ragkbdemo.rag.retrieval.*;
 import com.laborlaw.ragkbdemo.security.QaQuestionPolicy;
@@ -43,7 +45,7 @@ public class QaAskService {
   StructuredLegalAnswer answer;
   try { answer=parser.parse(generated.rawText(),context); } catch (IllegalArgumentException ex) { throw failure(prep,QaAskDiagnostic.ANSWER_STRUCTURE_INVALID,502); }
   try { return completionService.complete(prep,answer,context,generated,Duration.between(started,Instant.now())); }
-  catch (RuntimeException ex) { throw new QaAskException(500,QaAskDiagnostic.QA_PERSISTENCE_FAILED.name(),FAILED_MESSAGE,safeResult(prep,QaAskDiagnostic.QA_PERSISTENCE_FAILED)); }
+  catch (DataAccessException | IllegalStateException | ApiOperationException ex) { throw failure(prep,QaAskDiagnostic.QA_PERSISTENCE_FAILED,500); }
  }
  private QaAskException failure(QaAskPreparation prep,QaAskDiagnostic code,int status) {
   QaAskResult result;
@@ -53,7 +55,7 @@ public class QaAskService {
  private QaAskResult safeResult(QaAskPreparation p,QaAskDiagnostic code) { return new QaAskResult(p.sessionId(),p.issuedSessionToken(),p.answerId(),QaAnswerStatus.FAILED,FAILED_MESSAGE,List.of(),List.of(),List.of(),StructuredLegalAnswer.FIXED_DISCLAIMER,List.of(),true,code.name()); }
  private QaAskResult terminal(QaAskPreparation prep, Supplier<QaAskResult> action) {
   try { return action.get(); }
-  catch (RuntimeException ignored) { throw new QaAskException(500,QaAskDiagnostic.QA_PERSISTENCE_FAILED.name(),FAILED_MESSAGE,safeResult(prep,QaAskDiagnostic.QA_PERSISTENCE_FAILED)); }
+  catch (DataAccessException | IllegalStateException | ApiOperationException ex) { throw failure(prep,QaAskDiagnostic.QA_PERSISTENCE_FAILED,500); }
  }
  private QaAskDiagnostic retrievalDiagnostic(String raw) { return "EMBEDDING_UNAVAILABLE".equals(raw) ? QaAskDiagnostic.RETRIEVAL_EMBEDDING_UNAVAILABLE : QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE; }
  private QaAskDiagnostic chatDiagnostic(String raw) { try { return QaAskDiagnostic.valueOf(raw); } catch (RuntimeException ignored) { return QaAskDiagnostic.CHAT_PROTOCOL_ERROR; } }

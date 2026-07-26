@@ -52,6 +52,13 @@ class QaAskControllerTest {
   when(service.ask(any())).thenThrow(new QaAskException(502,"ANSWER_STRUCTURE_INVALID","The answer could not be completed safely.",result(QaAnswerStatus.FAILED,null)));
   mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body(null,"CN"))).andExpect(status().isBadGateway()).andExpect(jsonPath("$.data.diagnosticCode").value("ANSWER_STRUCTURE_INVALID"));
  }
+
+ @Test void mapsForbiddenAnd503WithOnlyPublicResult() throws Exception {
+  when(service.ask(any())).thenThrow(new ApiOperationException(403,"Forbidden"));
+  mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body(null,"CN"))).andExpect(status().isForbidden()).andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+  reset(service); when(service.ask(any())).thenThrow(new QaAskException(503,"CHAT_UNAVAILABLE","The answer could not be completed safely.",new QaAskResult(SID,"issued-once",AID,QaAnswerStatus.FAILED,"answer",List.of(),List.of(),List.of(),StructuredLegalAnswer.FIXED_DISCLAIMER,List.of(),true,"CHAT_UNAVAILABLE")));
+  mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body(null,"CN"))).andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.data.sessionToken").value("issued-once")).andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("provider-body"))));
+ }
  private QaAskResult result(QaAnswerStatus status,String token) { return new QaAskResult(SID,token,AID,status,"answer",List.of(),List.of(),List.of(),StructuredLegalAnswer.FIXED_DISCLAIMER,List.of(),status==QaAnswerStatus.FAILED,"ANSWER_STRUCTURE_INVALID"); }
  private String body(String session,String jurisdiction) { return "{\"sessionId\":"+(session==null?"null":"\""+session+"\"")+",\"clientRequestId\":\"request-1\",\"question\":\"valid question\",\"jurisdictionCode\":\""+jurisdiction+"\"}"; }
 }
