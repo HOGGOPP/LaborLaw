@@ -19,13 +19,27 @@ function makeStore(session = null) {
   }
 }
 
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
+
+function sequentialRequestIds() {
+  let next = 0
+  return vi.fn(() => `browser-request-${++next}`)
+}
 function makeConversation(api, sessionStore = makeStore(), options = {}) {
   return useQaConversation({
     api,
     sessionStore,
     pollIntervalMs: 10,
     pollTimeoutMs: 30,
-    createRequestId: () => 'browser-request-id',
+    createRequestId: sequentialRequestIds(),
     ...options
   })
 }
@@ -54,7 +68,7 @@ describe('useQaConversation', () => {
     await conversation.submit('未签劳动合同怎么办？')
 
     expect(api.askQuestion).toHaveBeenCalledWith(expect.objectContaining({
-      clientRequestId: 'browser-request-id', question: '未签劳动合同怎么办？'
+      clientRequestId: 'browser-request-1', question: '未签劳动合同怎么办？'
     }), undefined)
     expect(api.askQuestion.mock.calls[0][0]).not.toHaveProperty('sessionId')
     expect(store.saveQaSession).toHaveBeenCalledWith({ sessionId: SESSION_ID, sessionToken: TOKEN })
@@ -117,17 +131,83 @@ describe('useQaConversation', () => {
     expect(conversation.state.phase).toBe('failed')
   })
 
+  it('keeps a new session when a stale 401 rejection arrives', async () => {
+    const oldRequest = deferred()
+    const api = { askQuestion: vi.fn()
+      .mockImplementationOnce(() => oldRequest.promise)
+      .mockResolvedValueOnce({
+        status: 'COMPLETED', sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret',
+        answerId: ANSWER_ID, answer: completedAnswer(), citations: []
+      }) }
+    const store = makeStore({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    const conversation = makeConversation(api, store)
+
+    const oldSubmission = conversation.submit('old question')
+    conversation.newSession()
+    await conversation.submit('new question')
+    oldRequest.reject({ response: { status: 401 } })
+    await oldSubmission
+
+    expect(api.askQuestion.mock.calls.map(call => call[0].clientRequestId)).toEqual(['browser-request-1', 'browser-request-2'])
+    expect(store.loadQaSession()).toEqual({ sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret' })
+    expect(store.clearQaSession).toHaveBeenCalledTimes(1)
+    expect(conversation.state.phase).toBe('completed')
+  })
+
+  it('does not persist credentials from a stale resolved request', async () => {
+    const oldRequest = deferred()
+    const api = { askQuestion: vi.fn()
+      .mockImplementationOnce(() => oldRequest.promise)
+      .mockResolvedValueOnce({
+        status: 'COMPLETED', sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret',
+        answerId: ANSWER_ID, answer: completedAnswer(), citations: []
+      }) }
+    const store = makeStore()
+    const conversation = makeConversation(api, store)
+
+    const oldSubmission = conversation.submit('old question')
+    conversation.newSession()
+    await conversation.submit('new question')
+    oldRequest.resolve({
+      status: 'COMPLETED', sessionId: SESSION_ID, sessionToken: TOKEN,
+      answerId: ANSWER_ID, answer: completedAnswer(), citations: []
+    })
+    await oldSubmission
+
+    expect(store.saveQaSession).toHaveBeenCalledTimes(1)
+    expect(store.loadQaSession()).toEqual({ sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret' })
+  })
+
+  it('uses the safe FAILED payload from a non-2xx backend response', async () => {
+    const failedResult = {
+      status: 'FAILED', sessionId: SESSION_ID, sessionToken: TOKEN,
+      answerId: ANSWER_ID, diagnosticCode: 'QA_PERSISTENCE', answer: completedAnswer(), citations: []
+    }
+    const api = { askQuestion: vi.fn().mockRejectedValue({
+      response: { status: 503, data: { code: 503, data: failedResult } }
+    }) }
+    const store = makeStore()
+    const conversation = makeConversation(api, store)
+
+    await conversation.submit('question')
+
+    expect(store.saveQaSession).toHaveBeenCalledWith({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    expect(conversation.state).toMatchObject({ phase: 'failed', result: failedResult })
+    expect(conversation.state.error.message).toBe('QA_PERSISTENCE')
+  })
   it('reuses the failed request id for manual retry', async () => {
     const api = { askQuestion: vi.fn()
-      .mockResolvedValueOnce({ status: 'FAILED', sessionId: SESSION_ID, sessionToken: TOKEN, answerId: ANSWER_ID })
+      .mockRejectedValueOnce({ response: { status: 503, data: { code: 503, data: { status: 'FAILED', sessionId: SESSION_ID, sessionToken: TOKEN, answerId: ANSWER_ID } } } })
       .mockResolvedValueOnce({ status: 'COMPLETED', sessionId: SESSION_ID, answerId: ANSWER_ID, answer: completedAnswer(), citations: [] }) }
-    const conversation = makeConversation(api)
+    const createRequestId = sequentialRequestIds()
+    const conversation = makeConversation(api, makeStore(), { createRequestId })
 
     await conversation.submit('未签合同怎么办？')
     await conversation.retry()
 
     expect(api.askQuestion.mock.calls[1][0].clientRequestId)
       .toBe(api.askQuestion.mock.calls[0][0].clientRequestId)
+    expect(createRequestId).toHaveBeenCalledTimes(1)
     expect(api.askQuestion).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: SESSION_ID }), TOKEN)
   })
 

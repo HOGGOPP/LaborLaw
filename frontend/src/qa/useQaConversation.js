@@ -17,6 +17,18 @@ function errorStatus(error) {
   return error?.response?.status ?? error?.responseStatus
 }
 
+function safeQaFailureResult(error) {
+  const payload = error?.response?.data?.data ?? error?.responseBody?.data
+  return payload && typeof payload === 'object' && typeof payload.status === 'string'
+    ? payload
+    : null
+}
+
+function isSameSession(first, second) {
+  return Boolean(first?.sessionId && first?.sessionToken
+    && first.sessionId === second?.sessionId
+    && first.sessionToken === second?.sessionToken)
+}
 function toError(error) {
   return error instanceof Error ? error : new Error(error?.message || 'QA request failed')
 }
@@ -73,7 +85,19 @@ export function useQaConversation({
       }
       return response
     } catch (error) {
-      if (errorStatus(error) === 401 || errorStatus(error) === 403) {
+      if (!isCurrent(requestGeneration)) return null
+
+      const failureResult = safeQaFailureResult(error)
+      if (failureResult) {
+        saveIssuedSession(failureResult)
+        if (failureResult.sessionId) {
+          request.sessionId = failureResult.sessionId
+        }
+        return failureResult
+      }
+
+      if ((errorStatus(error) === 401 || errorStatus(error) === 403)
+        && isSameSession(session, sessionStore.loadQaSession())) {
         sessionStore.clearQaSession()
       }
       fail(error, requestGeneration)
