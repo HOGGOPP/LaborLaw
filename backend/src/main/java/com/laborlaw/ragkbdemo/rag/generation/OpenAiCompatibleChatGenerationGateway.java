@@ -1,5 +1,6 @@
 package com.laborlaw.ragkbdemo.rag.generation;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -13,6 +14,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -93,6 +95,10 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
         } catch (HttpTimeoutException ex) {
             throw new ChatGenerationException(
                     TIMEOUT_ERROR, "chat service timed out", ex);
+        } catch (JsonProcessingException ex) {
+            throw new ChatGenerationException(PROTOCOL_ERROR, "chat response is incompatible");
+        } catch (IOException ex) {
+            throw new ChatGenerationException("CHAT_UNAVAILABLE", "chat service is unavailable");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new ChatGenerationException(

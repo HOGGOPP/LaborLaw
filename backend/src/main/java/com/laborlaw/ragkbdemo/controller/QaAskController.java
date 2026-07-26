@@ -17,7 +17,7 @@ public class QaAskController {
  public QaAskController(QaAskService service) { this.service=service; }
  @PostMapping("/ask")
  public ResponseEntity<ApiResponse<QaAskResultVO>> ask(@Valid @RequestBody QaAskRequestDTO request, @RequestHeader(value="X-QA-Session-Token",required=false) String token) {
-  QaAskResult result=service.ask(new QaAskCommand(request.getSessionId(),request.getClientRequestId(),request.getQuestion(),request.getJurisdictionCode(),request.getAsOfDate()==null? LocalDate.now():request.getAsOfDate(),token));
+  QaAskResult result=service.ask(new QaAskCommand(request.getSessionId(),request.getClientRequestId(),request.getQuestion(),(request.getJurisdictionCode() == null ? "CN" : request.getJurisdictionCode()),request.getAsOfDate()==null? LocalDate.now():request.getAsOfDate(),token));
   return ResponseEntity.status("GENERATING".equals(result.status().name())?202:200).body(ApiResponse.success(toVo(result)));
  }
  static QaAskResultVO toVo(QaAskResult result) { return new QaAskResultVO(result.sessionId(),result.sessionToken(),result.answerId(),result.status().name(),new QaAskAnswerVO(result.conclusionSummary(),result.actionSteps(),result.evidenceChecklist(),result.cautions(),result.disclaimer()),result.citations().stream().map(c->new QaAskCitationVO(c.citationNo(),c.chunkRefId(),c.documentVersionId(),c.sourceTitle(),c.sourceLabel(),c.section(),c.articleNo(),c.quote(),c.sourceUrl(),c.relevanceScore())).toList(),result.degraded(),result.diagnosticCode()); }

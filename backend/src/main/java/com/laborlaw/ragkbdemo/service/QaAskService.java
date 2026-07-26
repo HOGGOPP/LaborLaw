@@ -24,7 +24,10 @@ public class QaAskService {
  // No @Transactional: the called services own short persistence boundaries.
  public QaAskResult ask(QaAskCommand command) {
   QaAskPreparation prep=preparationService.prepare(command);
-  if (prep.hasPersistedResult()) return prep.persistedResult();
+  if (prep.hasPersistedResult()) {
+   if (prep.persistedResult().status() == QaAnswerStatus.FAILED) { QaAskDiagnostic d = QaAskDiagnostic.valueOf(prep.persistedResult().diagnosticCode()); throw new QaAskException(statusFor(d), d.name(), FAILED_MESSAGE, prep.persistedResult()); }
+   return prep.persistedResult();
+  }
   if (policy.evaluate(prep.redactedQuestion()) == QaQuestionPolicy.Decision.REFUSE) return terminal(prep, () -> completionService.refused(prep,"PROHIBITED_ASSISTANCE"));
   RagRetrievalResult retrieval;
   try { retrieval=retrievalService.retrieve(new RagRetrievalRequest(prep.redactedQuestion(),properties.getTopK(),properties.getMinScore(),command.jurisdictionCode(),command.asOfDate())); }
@@ -55,4 +58,9 @@ public class QaAskService {
  private QaAskDiagnostic retrievalDiagnostic(String raw) { return "EMBEDDING_UNAVAILABLE".equals(raw) ? QaAskDiagnostic.RETRIEVAL_EMBEDDING_UNAVAILABLE : QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE; }
  private QaAskDiagnostic chatDiagnostic(String raw) { try { return QaAskDiagnostic.valueOf(raw); } catch (RuntimeException ignored) { return QaAskDiagnostic.CHAT_PROTOCOL_ERROR; } }
  private int chatStatus(QaAskDiagnostic diagnostic) { return diagnostic == QaAskDiagnostic.CHAT_PROTOCOL_ERROR ? 502 : 503; }
+ private int statusFor(QaAskDiagnostic diagnostic) { return switch (diagnostic) {
+  case ANSWER_STRUCTURE_INVALID, CHAT_PROTOCOL_ERROR -> 502;
+  case QA_PERSISTENCE_FAILED -> 500;
+  default -> 503;
+ }; }
 }

@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCitation;
+import com.laborlaw.ragkbdemo.domain.qa.QaAskDiagnostic;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCommand;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskPreparation;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskResult;
@@ -254,7 +255,7 @@ public class QaAskPreparationService {
         QaAskPreparation.Disposition disposition = status == QaAnswerStatus.GENERATING
                 ? QaAskPreparation.Disposition.GENERATING
                 : QaAskPreparation.Disposition.TERMINAL;
-        QaAskResult result = restorePersistedResult(session, answer, status);
+        QaAskResult result = restorePersistedResult(session, answer, run, status);
         return new QaAskPreparation(
                 session.getId(), session.getPublicId(), null,
                 question.getId(), assistant.getId(), answer.getId(), answer.getPublicId(),
@@ -265,6 +266,7 @@ public class QaAskPreparationService {
     private QaAskResult restorePersistedResult(
             QaSession session,
             QaAnswer answer,
+            AiGenerationRun run,
             QaAnswerStatus status) {
         try {
             if (status == QaAnswerStatus.GENERATING) {
@@ -272,16 +274,24 @@ public class QaAskPreparationService {
                         session.getPublicId(), null, answer.getPublicId(), status,
                         null, List.of(), List.of(), List.of(), null, List.of(), false, null);
             }
+            QaAskDiagnostic diagnostic = status == QaAnswerStatus.FAILED
+                    ? persistedDiagnostic(run.getErrorCode()) : null;
             return new QaAskResult(
                     session.getPublicId(), null, answer.getPublicId(), status,
                     answer.getConclusionSummary(), parseStringList(answer.getActionSteps()),
                     parseStringList(answer.getEvidenceChecklist()), parseStringList(answer.getCautions()),
-                    answer.getDisclaimerText(), restoreCitations(answer.getId()), false, null);
+                    answer.getDisclaimerText(), restoreCitations(answer.getId()), status == QaAnswerStatus.FAILED,
+                    diagnostic == null ? null : diagnostic.name());
         } catch (ApiOperationException exception) {
             throw exception;
         } catch (RuntimeException exception) {
             throw persistedStateUnavailable();
         }
+    }
+
+    private QaAskDiagnostic persistedDiagnostic(String raw) {
+        try { return raw == null ? QaAskDiagnostic.QA_PERSISTENCE_FAILED : QaAskDiagnostic.valueOf(raw); }
+        catch (IllegalArgumentException ignored) { return QaAskDiagnostic.QA_PERSISTENCE_FAILED; }
     }
 
     private List<String> parseStringList(String persistedJson) {
