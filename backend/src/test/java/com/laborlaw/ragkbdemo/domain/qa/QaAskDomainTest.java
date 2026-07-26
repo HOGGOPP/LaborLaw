@@ -16,21 +16,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class QaAskDomainTest {
-    private static final String SESSION_ID = "01K0EXAMPLESESSIONPUBLIC00";
+    private static final String SESSION_ID = "01K00000000000000000000000";
     private static final String ANSWER_ID = "01K0EXAMPLEANSWERPUBLIC000";
     private static final LocalDate DATE = LocalDate.of(2026, 7, 25);
 
     @Test
     void normalizesCommandFieldsButPreservesThePresentedSessionTokenExactly() {
-        assertThatThrownBy(() -> new QaAskCommand(null, "id", "x", "CN", DATE, null))
-                .isInstanceOf(IllegalArgumentException.class);
         SessionTokenService tokenService = new SessionTokenService();
         SessionTokenService.SessionToken issued = tokenService.issue();
         String wrappedToken = " " + issued.rawToken() + " ";
 
+        QaAskCommand newSession = new QaAskCommand(null, "new-request", "question", "CN", DATE, null);
         QaAskCommand command = new QaAskCommand("  " + SESSION_ID + "  ", "  request-1  ", "  question  ", " CN ", DATE, wrappedToken);
         QaAskCommand absentToken = new QaAskCommand(SESSION_ID, "request-2", "question", "CN", DATE, null);
 
+        assertThat(newSession.sessionId()).isNull();
         assertThat(command.sessionId()).isEqualTo(SESSION_ID);
         assertThat(command.clientRequestId()).isEqualTo("request-1");
         assertThat(command.question()).isEqualTo("question");
@@ -38,6 +38,9 @@ class QaAskDomainTest {
         assertThat(command.sessionToken()).isEqualTo(wrappedToken);
         assertThat(tokenService.matches(command.sessionToken(), issued.sha256())).isFalse();
         assertThat(absentToken.sessionToken()).isNull();
+        assertThatThrownBy(() -> new QaAskCommand("not-a-public-id", "id", "question", "CN", DATE, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("sessionId must be a 26-character public ID");
     }
 
     @Test

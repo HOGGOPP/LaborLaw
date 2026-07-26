@@ -10,7 +10,10 @@ public record QaAskCommand(
         LocalDate asOfDate,
         String sessionToken) {
     public QaAskCommand {
-        sessionId = QaAskContracts.required(sessionId, "sessionId");
+        sessionId = QaAskContracts.optional(sessionId);
+        if (sessionId != null && !sessionId.matches("[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}")) {
+            throw new IllegalArgumentException("sessionId must be a 26-character public ID");
+        }
         clientRequestId = QaAskContracts.required(clientRequestId, "clientRequestId");
         if (clientRequestId.length() > 64) throw new IllegalArgumentException("clientRequestId must not exceed 64 characters");
         question = QaAskContracts.required(question, "question");
