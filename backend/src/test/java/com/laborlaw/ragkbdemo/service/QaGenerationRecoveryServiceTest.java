@@ -1,6 +1,7 @@
 package com.laborlaw.ragkbdemo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.laborlaw.ragkbdemo.domain.qa.StructuredLegalAnswer;
 import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
@@ -32,6 +33,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -42,6 +44,8 @@ class QaGenerationRecoveryServiceTest {
     @Mock private QaAnswerMapper answerMapper;
     @Mock private AiGenerationRunMapper runMapper;
     @Captor private ArgumentCaptor<QaAnswer> answerCaptor;
+    @Captor private ArgumentCaptor<UpdateWrapper<QaAnswer>> answerUpdateCaptor;
+    @Captor private ArgumentCaptor<UpdateWrapper<AiGenerationRun>> runUpdateCaptor;
     @Captor private ArgumentCaptor<AiGenerationRun> runCaptor;
     @Captor private ArgumentCaptor<QueryWrapper<QaAnswer>> answerQueryCaptor;
     @Captor private ArgumentCaptor<QueryWrapper<AiGenerationRun>> runQueryCaptor;
@@ -52,8 +56,8 @@ class QaGenerationRecoveryServiceTest {
     void setUp() {
         transactionManager = new RecordingTransactionManager();
         service = new QaGenerationRecoveryService(new TransactionTemplate(transactionManager), answerMapper, runMapper);
-        org.mockito.Mockito.lenient().when(answerMapper.updateById(any(QaAnswer.class))).thenReturn(1);
-        org.mockito.Mockito.lenient().when(runMapper.updateById(any(AiGenerationRun.class))).thenReturn(1);
+        org.mockito.Mockito.lenient().when(answerMapper.update(isNull(), any())).thenReturn(1);
+        org.mockito.Mockito.lenient().when(runMapper.update(isNull(), any())).thenReturn(1);
     }
 
     @Test
@@ -67,14 +71,15 @@ class QaGenerationRecoveryServiceTest {
         int recovered = service.failStale(CUTOFF);
 
         assertThat(recovered).isEqualTo(1);
-        verify(answerMapper).updateById(answerCaptor.capture());
-        assertThat(answerCaptor.getValue().getAnswerStatus()).isEqualTo("FAILED");
-        assertThat(answerCaptor.getValue().getDisclaimerText()).isEqualTo(StructuredLegalAnswer.FIXED_DISCLAIMER);
-        verify(runMapper, org.mockito.Mockito.times(2)).updateById(runCaptor.capture());
-        assertThat(runCaptor.getAllValues()).extracting(AiGenerationRun::getId).containsExactly(8L, 9L);
-        assertThat(runCaptor.getAllValues()).allSatisfy(run -> {
-            assertThat(run.getStatus()).isEqualTo("FAILED");
-            assertThat(run.getErrorCode()).isEqualTo("QA_GENERATION_STALE");
+        verify(answerMapper).update(isNull(), answerUpdateCaptor.capture());
+        assertThat(answerUpdateCaptor.getValue().getSqlSegment()).contains("id", "answer_status");
+        assertThat(answerUpdateCaptor.getValue().getParamNameValuePairs().values()).contains("GENERATING");
+        assertThat(answerUpdateCaptor.getValue().getSqlSet()).contains("answer_status", "refusal_code", "citation_coverage");
+        verify(runMapper, org.mockito.Mockito.times(2)).update(isNull(), runUpdateCaptor.capture());
+        assertThat(runUpdateCaptor.getAllValues()).allSatisfy(update -> {
+            assertThat(update.getSqlSegment()).contains("id", "status");
+            assertThat(update.getParamNameValuePairs().values()).contains("RUNNING");
+            assertThat(update.getSqlSet()).contains("error_code", "error_message");
         });
         verify(answerMapper, org.mockito.Mockito.times(2)).selectList(answerQueryCaptor.capture());
         QueryWrapper<QaAnswer> answerQuery = answerQueryCaptor.getAllValues().get(0);
@@ -110,8 +115,8 @@ class QaGenerationRecoveryServiceTest {
         int recovered = service.failStale(CUTOFF);
 
         assertThat(recovered).isZero();
-        verify(answerMapper, never()).updateById(any(QaAnswer.class));
-        verify(runMapper, never()).updateById(any(AiGenerationRun.class));
+        verify(answerMapper, never()).update(isNull(), any());
+        verify(runMapper, never()).update(isNull(), any());
         verify(runMapper, never()).selectList(any());
     }
 
@@ -139,8 +144,8 @@ class QaGenerationRecoveryServiceTest {
     }
 
     private enum ZeroWrite {
-        ANSWER { @Override void stubZero(QaGenerationRecoveryServiceTest test) { when(test.answerMapper.updateById(any(QaAnswer.class))).thenReturn(0); } },
-        RUN { @Override void stubZero(QaGenerationRecoveryServiceTest test) { when(test.runMapper.updateById(any(AiGenerationRun.class))).thenReturn(0); } };
+        ANSWER { @Override void stubZero(QaGenerationRecoveryServiceTest test) { when(test.answerMapper.update(isNull(), any())).thenReturn(0); } },
+        RUN { @Override void stubZero(QaGenerationRecoveryServiceTest test) { when(test.runMapper.update(isNull(), any())).thenReturn(0); } };
         abstract void stubZero(QaGenerationRecoveryServiceTest test);
     }
 

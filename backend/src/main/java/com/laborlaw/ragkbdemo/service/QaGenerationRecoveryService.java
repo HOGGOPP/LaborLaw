@@ -1,6 +1,7 @@
 package com.laborlaw.ragkbdemo.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.laborlaw.ragkbdemo.domain.qa.StructuredLegalAnswer;
 import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
@@ -52,7 +53,35 @@ public class QaGenerationRecoveryService {
         if (affectedRows != 1) throw new IllegalStateException("QA terminal persistence failed");
     }
 
-    private int failOneBatch(Instant cutoff) {
+    private void updateTerminalAnswer(QaAnswer answer) {
+        UpdateWrapper<QaAnswer> update = new UpdateWrapper<QaAnswer>()
+                .eq("id", answer.getId()).eq("answer_status", "GENERATING")
+                .set("answer_status", answer.getAnswerStatus())
+                .set("conclusion_summary", answer.getConclusionSummary())
+                .set("action_steps", answer.getActionSteps())
+                .set("evidence_checklist", answer.getEvidenceChecklist())
+                .set("cautions", answer.getCautions())
+                .set("refusal_code", answer.getRefusalCode())
+                .set("disclaimer_text", answer.getDisclaimerText())
+                .set("citation_coverage", null)
+                .set("completed_at", answer.getCompletedAt());
+        requireOne(answerMapper.update(null, update));
+    }
+
+    private void updateTerminalRun(AiGenerationRun run) {
+        UpdateWrapper<AiGenerationRun> update = new UpdateWrapper<AiGenerationRun>()
+                .eq("id", run.getId()).eq("status", "RUNNING")
+                .set("status", "FAILED")
+                .set("retrieval_trace", null)
+                .set("retrieved_chunk_count", 0)
+                .set("input_tokens", 0)
+                .set("output_tokens", 0)
+                .set("latency_ms", 0)
+                .set("finished_at", run.getFinishedAt())
+                .set("error_code", STALE_CODE)
+                .set("error_message", STALE_MESSAGE);
+        requireOne(runMapper.update(null, update));
+    }    private int failOneBatch(Instant cutoff) {
         LocalDateTime cutoffTime = LocalDateTime.ofInstant(cutoff, ZoneId.systemDefault());
         List<QaAnswer> generating = answerMapper.selectList(new QueryWrapper<QaAnswer>()
                 .eq("answer_status", "GENERATING")
@@ -80,7 +109,7 @@ public class QaGenerationRecoveryService {
             answer.setDisclaimerText(StructuredLegalAnswer.FIXED_DISCLAIMER);
             answer.setRefusalCode(STALE_CODE);
             answer.setCompletedAt(finishedAt);
-            requireOne(answerMapper.updateById(answer));
+            updateTerminalAnswer(answer);
             for (AiGenerationRun run : staleRuns) {
                 if (run == null || run.getId() == null) {
                     throw new IllegalStateException("QA terminal persistence failed");
@@ -89,7 +118,7 @@ public class QaGenerationRecoveryService {
                 run.setErrorCode(STALE_CODE);
                 run.setErrorMessage(STALE_MESSAGE);
                 run.setFinishedAt(finishedAt);
-                requireOne(runMapper.updateById(run));
+                updateTerminalRun(run);
             }
             recovered++;
         }

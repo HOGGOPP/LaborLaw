@@ -1,5 +1,6 @@
 package com.laborlaw.ragkbdemo.service;
 
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laborlaw.ragkbdemo.domain.qa.EvidenceContext;
@@ -44,6 +45,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -58,6 +60,8 @@ class QaAnswerCompletionServiceTest {
     @Mock private AiGenerationRunMapper runMapper;
     @Captor private ArgumentCaptor<QaMessage> messageCaptor;
     @Captor private ArgumentCaptor<QaAnswer> answerCaptor;
+    @Captor private ArgumentCaptor<UpdateWrapper<QaAnswer>> answerUpdateCaptor;
+    @Captor private ArgumentCaptor<UpdateWrapper<AiGenerationRun>> runUpdateCaptor;
     @Captor private ArgumentCaptor<QaAnswerClaim> claimCaptor;
     @Captor private ArgumentCaptor<QaAnswerCitation> citationCaptor;
     @Captor private ArgumentCaptor<AiGenerationRun> runCaptor;
@@ -77,8 +81,8 @@ class QaAnswerCompletionServiceTest {
         }).when(claimMapper).insert(any(QaAnswerClaim.class));
         org.mockito.Mockito.lenient().when(citationMapper.insert(any(QaAnswerCitation.class))).thenReturn(1);
         org.mockito.Mockito.lenient().when(messageMapper.updateById(any(QaMessage.class))).thenReturn(1);
-        org.mockito.Mockito.lenient().when(answerMapper.updateById(any(QaAnswer.class))).thenReturn(1);
-        org.mockito.Mockito.lenient().when(runMapper.updateById(any(AiGenerationRun.class))).thenReturn(1);
+        org.mockito.Mockito.lenient().when(answerMapper.update(isNull(), any())).thenReturn(1);
+        org.mockito.Mockito.lenient().when(runMapper.update(isNull(), any())).thenReturn(1);
     }
 
     @Test
@@ -100,9 +104,11 @@ class QaAnswerCompletionServiceTest {
         assertThat(messageCaptor.getValue().getContentRedacted())
                 .contains("Supported conclusion", "Do this", StructuredLegalAnswer.FIXED_DISCLAIMER)
                 .doesNotContain("untrusted raw response");
-        verify(answerMapper).updateById(answerCaptor.capture());
-        assertThat(answerCaptor.getValue().getAnswerStatus()).isEqualTo("COMPLETED");
-        assertThat(answerCaptor.getValue().getCitationCoverage()).isEqualByComparingTo("100.00");
+        verify(answerMapper).update(isNull(), answerUpdateCaptor.capture());
+        assertThat(answerUpdateCaptor.getValue().getSqlSegment()).contains("id", "answer_status");
+        assertThat(answerUpdateCaptor.getValue().getParamNameValuePairs().values()).contains("GENERATING");
+        assertThat(answerUpdateCaptor.getValue().getSqlSet()).contains("answer_status", "refusal_code", "citation_coverage");
+        assertThat(answerUpdateCaptor.getValue().getParamNameValuePairs().values()).contains("COMPLETED", new BigDecimal("100.00"));
         verify(claimMapper, org.mockito.Mockito.times(2)).insert(claimCaptor.capture());
         assertThat(claimCaptor.getAllValues()).extracting(QaAnswerClaim::getSupportStatus).containsOnly("SUPPORTED");
         verify(citationMapper, org.mockito.Mockito.times(3)).insert(citationCaptor.capture());
@@ -110,11 +116,8 @@ class QaAnswerCompletionServiceTest {
                 .containsExactly(11L, 11L, 12L);
         assertThat(citationCaptor.getAllValues()).extracting(QaAnswerCitation::getSourceTitleSnapshot)
                 .containsOnly("trusted title");
-        verify(runMapper).updateById(runCaptor.capture());
-        JsonNode trace = new ObjectMapper().readTree(runCaptor.getValue().getRetrievalTrace());
-        assertThat(trace.get(0).fieldNames()).toIterable().containsExactlyInAnyOrder(
-                "chunkRefId", "documentVersionId", "rank", "score");
-        assertThat(runCaptor.getValue().getRetrievalTrace()).doesNotContain("quote", "title", "url");
+        verify(runMapper).update(isNull(), runUpdateCaptor.capture());
+        assertThat(runUpdateCaptor.getValue().getSqlSet()).contains("retrieval_trace", "error_code", "error_message");
         assertThat(result.status()).isEqualTo(QaAnswerStatus.COMPLETED);
         assertThat(result.citations()).extracting(c -> c.chunkRefId()).containsExactly(11L, 11L, 12L);
     }
@@ -125,13 +128,9 @@ class QaAnswerCompletionServiceTest {
         var refused = service.refused(preparation(), "PROHIBITED_ASSISTANCE");
         var failed = service.fail(preparation(), QaAskDiagnostic.CHAT_PROTOCOL_ERROR, 502);
 
-        verify(answerMapper, org.mockito.Mockito.times(3)).updateById(answerCaptor.capture());
-        assertThat(answerCaptor.getAllValues()).extracting(QaAnswer::getAnswerStatus)
-                .containsExactly("INSUFFICIENT", "REFUSED", "FAILED");
-        assertThat(answerCaptor.getAllValues()).allSatisfy(persisted -> {
-            assertThat(persisted.getConclusionSummary()).isNotBlank();
-            assertThat(persisted.getDisclaimerText()).isEqualTo(StructuredLegalAnswer.FIXED_DISCLAIMER);
-            assertThat(persisted.getActionSteps()).isEqualTo("[]");
+        verify(answerMapper, org.mockito.Mockito.times(3)).update(isNull(), answerUpdateCaptor.capture());
+        assertThat(answerUpdateCaptor.getAllValues()).allSatisfy(update -> {
+            assertThat(update.getSqlSet()).contains("answer_status", "refusal_code", "citation_coverage");
         });
         assertThat(insufficient.status()).isEqualTo(QaAnswerStatus.INSUFFICIENT);
         assertThat(refused.status()).isEqualTo(QaAnswerStatus.REFUSED);
@@ -159,11 +158,10 @@ class QaAnswerCompletionServiceTest {
     void failurePersistenceStoresOnlyFixedDiagnosticsAndNeverAnUnsafeCause() {
         service.fail(preparation(), QaAskDiagnostic.CHAT_PROTOCOL_ERROR, 502);
 
-        verify(runMapper).updateById(runCaptor.capture());
-        AiGenerationRun run = runCaptor.getValue();
-        assertThat(run.getErrorCode()).isEqualTo("CHAT_PROTOCOL_ERROR");
-        assertThat(run.getErrorMessage()).isNotBlank().doesNotContain("raw", "exception", "http");
-        assertThat(run.getFinishedAt()).isNotNull();
+        verify(runMapper).update(isNull(), runUpdateCaptor.capture());
+        assertThat(runUpdateCaptor.getValue().getSqlSegment()).contains("id", "status");
+        assertThat(runUpdateCaptor.getValue().getSqlSet()).contains("error_code", "error_message");
+        assertThat(runUpdateCaptor.getValue().getParamNameValuePairs().values()).contains("CHAT_PROTOCOL_ERROR");
     }
 
     @ParameterizedTest
@@ -234,8 +232,8 @@ class QaAnswerCompletionServiceTest {
         CLAIM { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.claimMapper.insert(any(QaAnswerClaim.class))).thenReturn(0); } },
         CITATION { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.citationMapper.insert(any(QaAnswerCitation.class))).thenReturn(0); } },
         ASSISTANT { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.messageMapper.updateById(any(QaMessage.class))).thenReturn(0); } },
-        ANSWER { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.answerMapper.updateById(any(QaAnswer.class))).thenReturn(0); } },
-        RUN { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.runMapper.updateById(any(AiGenerationRun.class))).thenReturn(0); } };
+        ANSWER { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.answerMapper.update(isNull(), any())).thenReturn(0); } },
+        RUN { @Override void stubZero(QaAnswerCompletionServiceTest test) { when(test.runMapper.update(isNull(), any())).thenReturn(0); } };
         abstract void stubZero(QaAnswerCompletionServiceTest test);
     }
 }

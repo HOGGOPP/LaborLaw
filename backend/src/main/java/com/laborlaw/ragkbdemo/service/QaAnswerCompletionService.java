@@ -1,6 +1,7 @@
 package com.laborlaw.ragkbdemo.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laborlaw.ragkbdemo.domain.qa.EvidenceContext;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
@@ -132,7 +133,7 @@ public class QaAnswerCompletionService {
         QaAnswer persistedAnswer = terminalAnswer(preparation.answerInternalId(), QaAnswerStatus.COMPLETED,
                 structured.conclusionSummary(), null, structured.actionSteps(), structured.evidenceChecklist(),
                 structured.cautions(), coverage(supportedDeterministicClaims, deterministicClaims), finishedAt);
-        requireOne(answerMapper.updateById(persistedAnswer));
+        updateTerminalAnswer(persistedAnswer);
         updateSuccessfulRun(preparation.generationRunId(), context, response, elapsed, finishedAt);
         return new QaAskResult(preparation.sessionId(), preparation.issuedSessionToken(), preparation.answerId(),
                 QaAnswerStatus.COMPLETED, structured.conclusionSummary(), structured.actionSteps(),
@@ -147,7 +148,7 @@ public class QaAnswerCompletionService {
         updateAssistant(preparation.assistantMessageId(), message + "\n\n" + StructuredLegalAnswer.FIXED_DISCLAIMER);
         QaAnswer answer = terminalAnswer(preparation.answerInternalId(), status, message, refusalCode,
                 List.of(), List.of(), List.of(), null, finishedAt);
-        requireOne(answerMapper.updateById(answer));
+        updateTerminalAnswer(answer);
         AiGenerationRun run = new AiGenerationRun();
         run.setId(preparation.generationRunId());
         run.setStatus(status == QaAnswerStatus.FAILED ? "FAILED" : "SUCCEEDED");
@@ -156,7 +157,7 @@ public class QaAnswerCompletionService {
             run.setErrorCode(diagnostic.name());
             run.setErrorMessage(FAILED_MESSAGE);
         }
-        requireOne(runMapper.updateById(run));
+        updateTerminalRun(run);
         return new QaAskResult(preparation.sessionId(), preparation.issuedSessionToken(), preparation.answerId(), status,
                 message, List.of(), List.of(), List.of(), StructuredLegalAnswer.FIXED_DISCLAIMER, List.of(),
                 diagnostic != null, diagnostic == null ? null : diagnostic.name());
@@ -199,7 +200,7 @@ public class QaAnswerCompletionService {
                 "chunkRefId", block.hit().chunkRefId(), "documentVersionId", block.hit().documentVersionId(),
                 "rank", block.citationNo(), "score", block.hit().score())).toList()));
         run.setFinishedAt(finishedAt);
-        requireOne(runMapper.updateById(run));
+        updateTerminalRun(run);
     }
 
     private QaAnswer terminalAnswer(long answerId, QaAnswerStatus status, String conclusion, String refusalCode,
@@ -219,7 +220,38 @@ public class QaAnswerCompletionService {
         return answer;
     }
 
-    private Map<EvidenceKey, EvidenceContext.Block> trustedEvidence(EvidenceContext context) {
+    private void updateTerminalAnswer(QaAnswer answer) {
+        UpdateWrapper<QaAnswer> update = new UpdateWrapper<QaAnswer>()
+                .eq("id", answer.getId()).eq("answer_status", "GENERATING")
+                .set("answer_status", answer.getAnswerStatus())
+                .set("conclusion_summary", answer.getConclusionSummary())
+                .set("action_steps", answer.getActionSteps())
+                .set("evidence_checklist", answer.getEvidenceChecklist())
+                .set("cautions", answer.getCautions())
+                .set("refusal_code", answer.getRefusalCode())
+                .set("disclaimer_text", answer.getDisclaimerText())
+                .set("citation_coverage", answer.getCitationCoverage())
+                .set("completed_at", answer.getCompletedAt());
+        requireOne(answerMapper.update(null, update));
+    }
+
+    private void updateTerminalRun(AiGenerationRun run) {
+        UpdateWrapper<AiGenerationRun> update = new UpdateWrapper<AiGenerationRun>()
+                .eq("id", run.getId()).eq("status", "RUNNING")
+                .set("status", run.getStatus())
+                .set("retrieval_trace", run.getRetrievalTrace())
+                .set("retrieved_chunk_count", number(run.getRetrievedChunkCount()))
+                .set("input_tokens", number(run.getInputTokens()))
+                .set("output_tokens", number(run.getOutputTokens()))
+                .set("latency_ms", number(run.getLatencyMs()))
+                .set("finished_at", run.getFinishedAt())
+                .set("error_code", run.getErrorCode())
+                .set("error_message", run.getErrorMessage());
+        if (run.getModelName() != null) update.set("model_name", run.getModelName());
+        requireOne(runMapper.update(null, update));
+    }
+
+    private int number(Integer value) { return value == null ? 0 : value; }    private Map<EvidenceKey, EvidenceContext.Block> trustedEvidence(EvidenceContext context) {
         Map<EvidenceKey, EvidenceContext.Block> trusted = new LinkedHashMap<>();
         for (EvidenceContext.Block block : context.blocks()) {
             EvidenceContext.Block previous = trusted.putIfAbsent(EvidenceKey.of(block.hit()), block);
