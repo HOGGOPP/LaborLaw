@@ -21,7 +21,8 @@ Initialize-LocalRoot
 $elasticsearchHome = Assert-UnderLocalRoot(
     (Join-Path $script:LocalRoot 'elasticsearch/elasticsearch-8.19.0'))
 $elasticsearchBat = Join-Path $elasticsearchHome 'bin/elasticsearch.bat'
-$elasticsearchJava = Join-Path $elasticsearchHome 'jdk/bin/java.exe'
+$elasticsearchJdk = Join-Path $elasticsearchHome 'jdk'
+$elasticsearchJava = Join-Path $elasticsearchJdk 'bin/java.exe'
 foreach ($executable in @($elasticsearchBat, $elasticsearchJava)) {
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
         throw "Elasticsearch executable not found: $executable"
@@ -29,6 +30,10 @@ foreach ($executable in @($elasticsearchBat, $elasticsearchJava)) {
 }
 $configurationDirectory = Ensure-LocalDirectory(
     (Join-Path $script:LocalRoot 'elasticsearch-config'))
+$distributionConfigDirectory = Join-Path $elasticsearchHome 'config'
+Ensure-ElasticsearchConfigFiles `
+    -DistributionConfigDirectory $distributionConfigDirectory `
+    -RuntimeConfigDirectory $configurationDirectory
 $dataDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'elasticsearch-data'))
 $logDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'logs/elasticsearch'))
 $runDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'run'))
@@ -61,18 +66,17 @@ if (Test-Path -LiteralPath $serverPidPath) {
 }
 $standardOutput = Assert-UnderLocalRoot((Join-Path $logDirectory 'elasticsearch.out.log'))
 $standardError = Assert-UnderLocalRoot((Join-Path $logDirectory 'elasticsearch.err.log'))
-$previousConfigPath = [Environment]::GetEnvironmentVariable('ES_PATH_CONF', 'Process')
 $launcher = $null
 $serverPid = $null
-try {
-    [Environment]::SetEnvironmentVariable('ES_PATH_CONF', $configurationDirectory, 'Process')
-    $launcher = Start-Process -FilePath $elasticsearchBat -ArgumentList @(
-        '-p', (Quote-CommandArgument $serverPidPath)) `
-        -WorkingDirectory $elasticsearchHome -RedirectStandardOutput $standardOutput `
-        -RedirectStandardError $standardError -WindowStyle Hidden -PassThru
-} finally {
-    [Environment]::SetEnvironmentVariable('ES_PATH_CONF', $previousConfigPath, 'Process')
-}
+$launcher = Invoke-WithElasticsearchEnvironment `
+    -JavaHome $elasticsearchJdk `
+    -ConfigPath $configurationDirectory `
+    -Action {
+        Start-Process -FilePath $elasticsearchBat -ArgumentList @(
+            '-p', (Quote-CommandArgument $serverPidPath)) `
+            -WorkingDirectory $elasticsearchHome -RedirectStandardOutput $standardOutput `
+            -RedirectStandardError $standardError -WindowStyle Hidden -PassThru
+    }
 try {
     $serverPid = Wait-PidFile -Path $serverPidPath -TimeoutSeconds 30
     $identityTokens = @(

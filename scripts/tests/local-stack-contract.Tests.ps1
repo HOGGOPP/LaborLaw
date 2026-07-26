@@ -236,6 +236,175 @@ Assert-ThrowsLike -Action {
 } -ExpectedMessage 'Elasticsearch process command line mismatch:*' `
     -FailureMessage 'Elasticsearch identity without its bootstrap signature was accepted.'
 
+$esEnvironmentNames = @('ES_JAVA_HOME', 'ES_PATH_CONF', 'ES_JAVA_OPTS')
+$originalEsEnvironment = @{}
+foreach ($name in $esEnvironmentNames) {
+    $originalEsEnvironment[$name] =
+        [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$managedEsJavaHome = Join-Path $expectedEsHome 'jdk'
+$childPowerShell = Join-Path $env:SystemRoot `
+    'System32/WindowsPowerShell/v1.0/powershell.exe'
+$childEnvironmentCommand = '[Console]::Write(("{0}|{1}|{2}" -f $env:ES_JAVA_HOME, $env:ES_PATH_CONF, [Environment]::GetEnvironmentVariable("ES_JAVA_OPTS", "Process")))'
+$childEnvironmentEncoded = [Convert]::ToBase64String(
+    [Text.Encoding]::Unicode.GetBytes($childEnvironmentCommand))
+try {
+    [Environment]::SetEnvironmentVariable(
+        'ES_JAVA_HOME', 'prior-java-home', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'ES_PATH_CONF', 'prior-config-path', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'ES_JAVA_OPTS', '-Xms9g -Xmx9g', 'Process')
+
+    $childEnvironment = Invoke-WithElasticsearchEnvironment `
+        -JavaHome $managedEsJavaHome `
+        -ConfigPath $expectedEsConfig `
+        -Action {
+            $result = & $childPowerShell -NoProfile -EncodedCommand $childEnvironmentEncoded
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Child PowerShell failed to inspect Elasticsearch environment.'
+            }
+            [Environment]::SetEnvironmentVariable(
+                'ES_JAVA_HOME', 'mutated-java-home', 'Process')
+            [Environment]::SetEnvironmentVariable(
+                'ES_PATH_CONF', 'mutated-config-path', 'Process')
+            [Environment]::SetEnvironmentVariable(
+                'ES_JAVA_OPTS', '-Xms7g', 'Process')
+            return $result
+        }
+    $expectedChildEnvironment = "$managedEsJavaHome|$expectedEsConfig|"
+    if (($childEnvironment -join '') -ne $expectedChildEnvironment) {
+        throw "Managed Elasticsearch child environment mismatch: $childEnvironment"
+    }
+    $expectedPriorEsEnvironment = @{
+        ES_JAVA_HOME = 'prior-java-home'
+        ES_PATH_CONF = 'prior-config-path'
+        ES_JAVA_OPTS = '-Xms9g -Xmx9g'
+    }
+    foreach ($expected in $expectedPriorEsEnvironment.GetEnumerator()) {
+        $actual = [Environment]::GetEnvironmentVariable(
+            $expected.Key, 'Process')
+        if ($actual -cne $expected.Value) {
+            throw "Elasticsearch environment was not restored: $($expected.Key)"
+        }
+    }
+
+    foreach ($name in $esEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
+    Assert-ThrowsLike -Action {
+        Invoke-WithElasticsearchEnvironment `
+            -JavaHome $managedEsJavaHome `
+            -ConfigPath $expectedEsConfig `
+            -Action {
+                [Environment]::SetEnvironmentVariable(
+                    'ES_JAVA_HOME', 'throwing-java-home', 'Process')
+                [Environment]::SetEnvironmentVariable(
+                    'ES_PATH_CONF', 'throwing-config-path', 'Process')
+                [Environment]::SetEnvironmentVariable(
+                    'ES_JAVA_OPTS', '-Xms5g', 'Process')
+                throw 'managed Elasticsearch launch failed'
+            }
+    } -ExpectedMessage 'managed Elasticsearch launch failed' `
+        -FailureMessage 'Elasticsearch environment wrapper swallowed launch failure.'
+    foreach ($name in $esEnvironmentNames) {
+        if ($null -ne [Environment]::GetEnvironmentVariable($name, 'Process')) {
+            throw "Originally absent Elasticsearch environment leaked: $name"
+        }
+    }
+} finally {
+    foreach ($name in $esEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable(
+            $name, $originalEsEnvironment[$name], 'Process')
+    }
+}
+
+$esEnvironmentParameters = Get-CommandParameterNames `
+    -RelativePath 'scripts/start-local-elasticsearch.ps1' `
+    -CommandName 'Invoke-WithElasticsearchEnvironment'
+foreach ($parameter in @('JavaHome', 'ConfigPath', 'Action')) {
+    if ($esEnvironmentParameters -notcontains $parameter) {
+        throw "Elasticsearch environment wrapper call is missing -$parameter."
+    }
+}
+$esConfigTestRoot = Join-Path ([IO.Path]::GetTempPath()) (
+    'laborlaw-es-config-contract-' + [Guid]::NewGuid().ToString('N'))
+$esDistributionConfig = Join-Path $esConfigTestRoot 'distribution'
+$esRuntimeConfig = Join-Path $esConfigTestRoot 'runtime'
+$esFreshRuntimeConfig = Join-Path $esConfigTestRoot 'fresh-runtime'
+[IO.Directory]::CreateDirectory($esDistributionConfig) | Out-Null
+[IO.Directory]::CreateDirectory($esRuntimeConfig) | Out-Null
+[IO.Directory]::CreateDirectory($esFreshRuntimeConfig) | Out-Null
+$distributionJvmOptions = Join-Path $esDistributionConfig 'jvm.options'
+$distributionLogConfig = Join-Path $esDistributionConfig 'log4j2.properties'
+$runtimeJvmOptions = Join-Path $esRuntimeConfig 'jvm.options'
+$runtimeLogConfig = Join-Path $esRuntimeConfig 'log4j2.properties'
+try {
+    [IO.File]::WriteAllText($distributionJvmOptions, 'distribution-jvm-options')
+    [IO.File]::WriteAllText($distributionLogConfig, 'distribution-log-config')
+    [IO.File]::WriteAllText($runtimeJvmOptions, 'custom-runtime-jvm-options')
+
+    Ensure-ElasticsearchConfigFiles `
+        -DistributionConfigDirectory $esDistributionConfig `
+        -RuntimeConfigDirectory $esRuntimeConfig
+
+    if ([IO.File]::ReadAllText($runtimeJvmOptions) -ne 'custom-runtime-jvm-options') {
+        throw 'Elasticsearch config completion overwrote a user-local jvm.options.'
+    }
+    if ([IO.File]::ReadAllText($runtimeLogConfig) -ne 'distribution-log-config') {
+        throw 'Elasticsearch config completion did not copy missing log4j2.properties.'
+    }
+    Ensure-ElasticsearchConfigFiles `
+        -DistributionConfigDirectory $esDistributionConfig `
+        -RuntimeConfigDirectory $esFreshRuntimeConfig
+    foreach ($expectedConfigFile in @{
+        'jvm.options' = 'distribution-jvm-options'
+        'log4j2.properties' = 'distribution-log-config'
+    }.GetEnumerator()) {
+        $freshConfigPath = Join-Path $esFreshRuntimeConfig $expectedConfigFile.Key
+        if ([IO.File]::ReadAllText($freshConfigPath) -ne $expectedConfigFile.Value) {
+            throw "Elasticsearch config completion did not copy $($expectedConfigFile.Key)."
+        }
+    }
+
+    [IO.File]::Delete($distributionLogConfig)
+    [IO.File]::Delete($runtimeLogConfig)
+    Assert-ThrowsLike -Action {
+        Ensure-ElasticsearchConfigFiles `
+            -DistributionConfigDirectory $esDistributionConfig `
+            -RuntimeConfigDirectory $esRuntimeConfig
+    } -ExpectedMessage 'Required Elasticsearch distribution config file not found:*' `
+        -FailureMessage 'Elasticsearch launch accepted an incomplete distribution config.'
+
+    [IO.File]::WriteAllText($distributionLogConfig, 'distribution-log-config')
+    [IO.Directory]::CreateDirectory($runtimeLogConfig) | Out-Null
+    Assert-ThrowsLike -Action {
+        Ensure-ElasticsearchConfigFiles `
+            -DistributionConfigDirectory $esDistributionConfig `
+            -RuntimeConfigDirectory $esRuntimeConfig
+    } -ExpectedMessage 'Elasticsearch runtime config path is not a file:*' `
+        -FailureMessage 'Elasticsearch launch accepted a non-file config collision.'
+} finally {
+    $resolvedEsConfigTestRoot = [IO.Path]::GetFullPath($esConfigTestRoot)
+    $resolvedTempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    if ($resolvedEsConfigTestRoot.StartsWith(
+        $resolvedTempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        [IO.Directory]::Exists($resolvedEsConfigTestRoot)) {
+        [IO.Directory]::Delete($resolvedEsConfigTestRoot, $true)
+    }
+}
+
+$esConfigCompletionOffsets = Get-CommandStartOffsets `
+    -RelativePath 'scripts/start-local-elasticsearch.ps1' `
+    -CommandName 'Ensure-ElasticsearchConfigFiles'
+$esLaunchOffsets = Get-CommandStartOffsets `
+    -RelativePath 'scripts/start-local-elasticsearch.ps1' `
+    -CommandName 'Start-Process'
+if ($esConfigCompletionOffsets.Count -ne 1 -or
+    $esLaunchOffsets.Count -ne 1 -or
+    $esConfigCompletionOffsets[0] -ge $esLaunchOffsets[0]) {
+    throw 'Elasticsearch config completeness is not enforced before launch.'
+}
 $esPidParameters = Get-CommandParameterNames `
     -RelativePath 'scripts/start-local-elasticsearch.ps1' `
     -CommandName 'Write-PidRecord'
@@ -258,6 +427,17 @@ if ((Get-MySqlStartupMode -Tracked $true -Provisioned $false) -ne 'ResumeProvisi
 }
 if ((Get-MySqlStartupMode -Tracked $false -Provisioned $false) -ne 'StartAndProvision') {
     throw 'Stopped unprovisioned MySQL did not choose start and provisioning.'
+}
+if ((Get-MySqlStartupMode -Tracked $false -Provisioned $true) -ne 'StartAndVerify') {
+    throw 'Stopped provisioned MySQL did not preserve readiness-only startup.'
+}
+if ((Get-MySqlStartupMode -Tracked $false -Provisioned $true `
+    -NewDataDirectory $true) -ne 'StartAndProvision') {
+    throw 'A stale marker made newly initialized stopped MySQL skip provisioning.'
+}
+if ((Get-MySqlStartupMode -Tracked $true -Provisioned $true `
+    -NewDataDirectory $true) -ne 'ResumeProvisioning') {
+    throw 'A stale marker made newly initialized tracked MySQL skip provisioning.'
 }
 
 $provisionEvents = New-Object Collections.Generic.List[string]
@@ -295,7 +475,7 @@ foreach ($parameter in @('Provision', 'WaitUntilReady', 'WriteMarker')) {
 $mysqlStartupModeParameters = Get-CommandParameterNames `
     -RelativePath 'scripts/start-local-mysql.ps1' `
     -CommandName 'Get-MySqlStartupMode'
-foreach ($parameter in @('Tracked', 'Provisioned')) {
+foreach ($parameter in @('Tracked', 'Provisioned', 'NewDataDirectory')) {
     if ($mysqlStartupModeParameters -notcontains $parameter) {
         throw "MySQL startup mode call is missing -$parameter."
     }
@@ -360,8 +540,18 @@ Assert-Contains $mysql 'Assert-RequiredEnvironment[^\r\n]+DB_PASSWORD' `
     'MySQL startup must reject an empty project password.'
 Assert-Contains $mysql 'Test-Path[^\r\n]+mysql["'']?\)' `
     'MySQL initialization must be gated by the system-table directory.'
+Assert-Contains $mysql '(?s)configuredMarker\s*=\s*Assert-UnderLocalRoot\(\s*\(Join-Path\s+\$dataDirectory\s+[''"]\.project-account-configured[''"]\)\)' `
+    'MySQL provisioning marker must live inside the MySQL data lifecycle.'
 
 $elasticsearch = Read-ProjectFile 'scripts/start-local-elasticsearch.ps1'
+Assert-Contains $elasticsearch '\$elasticsearchJdk\s*=\s*Join-Path\s+\$elasticsearchHome\s+[''"]jdk[''"]' `
+    'Elasticsearch bundled JDK path is not derived from the pinned install.'
+Assert-Contains $elasticsearch '\$elasticsearchJava\s*=\s*Join-Path\s+\$elasticsearchJdk\s+[''"]bin/java\.exe[''"]' `
+    'Elasticsearch PID executable is not derived from the bundled JDK.'
+Assert-Contains $elasticsearch '(?s)Invoke-WithElasticsearchEnvironment.+-JavaHome\s+\$elasticsearchJdk' `
+    'Elasticsearch launch does not pin ES_JAVA_HOME to the bundled JDK.'
+Assert-Contains $elasticsearch '(?s)Write-PidRecord.+-ExpectedExecutable\s+\$elasticsearchJava' `
+    'Elasticsearch PID identity is not aligned with the bundled JDK launch.'
 foreach ($line in @(
     'cluster.name: laborlaw-local',
     'node.name: laborlaw-local-1',

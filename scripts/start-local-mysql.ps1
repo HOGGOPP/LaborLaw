@@ -84,7 +84,7 @@ $runDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'run'))
 $mysqlIni = Assert-UnderLocalRoot((Join-Path $mysqlDirectory 'my.ini'))
 $serverPidPath = Assert-UnderLocalRoot((Join-Path $runDirectory 'mysql-server.pid'))
 $configuredMarker = Assert-UnderLocalRoot(
-    (Join-Path $mysqlDirectory '.project-account-configured'))
+    (Join-Path $dataDirectory '.project-account-configured'))
 $errorLog = Assert-UnderLocalRoot((Join-Path $logDirectory 'mysqld.log'))
 $basedirValue = ConvertTo-PortablePath $mysqlHome
 $datadirValue = ConvertTo-PortablePath $dataDirectory
@@ -124,7 +124,8 @@ $mysqlTracked = Test-TrackedProcess -Name 'mysql'
 $mysqlProvisioned = Test-Path -LiteralPath $configuredMarker -PathType Leaf
 $startupMode = Get-MySqlStartupMode `
     -Tracked $mysqlTracked `
-    -Provisioned $mysqlProvisioned
+    -Provisioned $mysqlProvisioned `
+    -NewDataDirectory $newDataDirectory
 if ($startupMode -eq 'VerifyReady') {
     Wait-MySqlReady -ClientPath $mysqlClient -UserName $env:DB_USERNAME `
         -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' `

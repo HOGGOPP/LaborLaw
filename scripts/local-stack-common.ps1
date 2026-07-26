@@ -86,7 +86,12 @@ function Assert-AsciiMySqlPassword([string]$Password) {
     return $Password
 }
 
-function Get-MySqlStartupMode([bool]$Tracked, [bool]$Provisioned) {
+function Get-MySqlStartupMode(
+    [bool]$Tracked,
+    [bool]$Provisioned,
+    [bool]$NewDataDirectory = $false
+) {
+    if ($NewDataDirectory) { $Provisioned = $false }
     if ($Tracked -and $Provisioned) { return 'VerifyReady' }
     if ($Tracked) { return 'ResumeProvisioning' }
     if ($Provisioned) { return 'StartAndVerify' }
@@ -103,6 +108,60 @@ function Complete-MySqlProvisioning(
     & $WriteMarker
 }
 
+function Invoke-WithElasticsearchEnvironment(
+    [string]$JavaHome,
+    [string]$ConfigPath,
+    [scriptblock]$Action
+) {
+    $environmentNames = @('ES_JAVA_HOME', 'ES_PATH_CONF', 'ES_JAVA_OPTS')
+    $originalValues = @{}
+    foreach ($name in $environmentNames) {
+        $originalValues[$name] =
+            [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+    try {
+        [Environment]::SetEnvironmentVariable(
+            'ES_JAVA_HOME', $JavaHome, 'Process')
+        [Environment]::SetEnvironmentVariable(
+            'ES_PATH_CONF', $ConfigPath, 'Process')
+        [Environment]::SetEnvironmentVariable(
+            'ES_JAVA_OPTS', $null, 'Process')
+        & $Action
+    } finally {
+        foreach ($name in $environmentNames) {
+            [Environment]::SetEnvironmentVariable(
+                $name, $originalValues[$name], 'Process')
+        }
+    }
+}
+
+function Ensure-ElasticsearchConfigFiles(
+    [string]$DistributionConfigDirectory,
+    [string]$RuntimeConfigDirectory
+) {
+    $requiredFiles = @('jvm.options', 'log4j2.properties')
+    $validatedFiles = @()
+    foreach ($fileName in $requiredFiles) {
+        $sourcePath = Join-Path $DistributionConfigDirectory $fileName
+        if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+            throw "Required Elasticsearch distribution config file not found: $sourcePath"
+        }
+        $targetPath = Join-Path $RuntimeConfigDirectory $fileName
+        if ((Test-Path -LiteralPath $targetPath) -and
+            -not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+            throw "Elasticsearch runtime config path is not a file: $targetPath"
+        }
+        $validatedFiles += [pscustomobject]@{
+            Source = $sourcePath
+            Target = $targetPath
+        }
+    }
+    foreach ($file in $validatedFiles) {
+        if (-not (Test-Path -LiteralPath $file.Target)) {
+            [IO.File]::Copy($file.Source, $file.Target, $false)
+        }
+    }
+}
 function Test-IsAllowedFrontendEnvironmentName([string]$Name) {
     return @('VITE_API_BASE_URL', 'VITE_ADMIN_API_TOKEN') -contains $Name
 }
