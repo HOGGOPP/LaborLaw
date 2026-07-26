@@ -4,6 +4,7 @@ import com.laborlaw.ragkbdemo.exception.ApiOperationException;
 import com.laborlaw.ragkbdemo.service.QaSessionHistoryService;
 import com.laborlaw.ragkbdemo.vo.PageVO;
 import com.laborlaw.ragkbdemo.vo.QaSessionHistoryItemVO;
+import com.laborlaw.ragkbdemo.vo.QaSessionHistoryCitationVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
@@ -48,6 +49,17 @@ class QaSessionHistoryControllerTest {
     }
 
     @Test
+    void neverSerializesInternalCitationForeignKeys() throws Exception {
+        when(service.page(eq(SESSION_ID), eq(RAW_TOKEN), eq(1L), eq(10L))).thenReturn(page());
+
+        mockMvc.perform(get("/api/qa/sessions/{id}/answers", SESSION_ID)
+                        .header("X-QA-Session-Token", RAW_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].citations[0].citationNo").value(1))
+                .andExpect(jsonPath("$.data.records[0].citations[0].chunkRefId").doesNotExist())
+                .andExpect(jsonPath("$.data.records[0].citations[0].documentVersionId").doesNotExist());
+    }
+    @Test
     void mapsMissingAndMismatchedTokensWithoutExposingDetails() throws Exception {
         when(service.page(eq(SESSION_ID), eq(null), anyLong(), anyLong()))
                 .thenThrow(new ApiOperationException(401, "Session token is required"));
@@ -82,7 +94,7 @@ class QaSessionHistoryControllerTest {
 
     private PageVO<QaSessionHistoryItemVO> page() {
         QaSessionHistoryItemVO item = new QaSessionHistoryItemVO("ANSWER_PUBLIC_ID", 1,
-                "redacted question", "COMPLETED", null, List.of(), false, null,
+                "redacted question", "COMPLETED", null, List.of(new QaSessionHistoryCitationVO(1, "source", "label", "section", "article", "quote", "https://example.test/law", null)), false, null,
                 LocalDateTime.of(2026, 7, 26, 9, 0), LocalDateTime.of(2026, 7, 26, 9, 1));
         return new PageVO<>(List.of(item), 1L, 1L, 10L, 1L);
     }

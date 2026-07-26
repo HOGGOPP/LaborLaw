@@ -3,12 +3,14 @@ package com.laborlaw.ragkbdemo.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
 import com.laborlaw.ragkbdemo.entity.QaAnswerCitation;
 import com.laborlaw.ragkbdemo.entity.QaAnswerClaim;
 import com.laborlaw.ragkbdemo.entity.QaMessage;
 import com.laborlaw.ragkbdemo.entity.QaSession;
 import com.laborlaw.ragkbdemo.exception.ApiOperationException;
+import com.laborlaw.ragkbdemo.mapper.AiGenerationRunMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerCitationMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerClaimMapper;
 import com.laborlaw.ragkbdemo.mapper.QaAnswerMapper;
@@ -44,13 +46,14 @@ class QaSessionHistoryServiceTest {
     @Mock private QaAnswerMapper answerMapper;
     @Mock private QaAnswerClaimMapper claimMapper;
     @Mock private QaAnswerCitationMapper citationMapper;
+    @Mock private AiGenerationRunMapper runMapper;
     @Mock private QaSessionAccessVerifier verifier;
     private QaSessionHistoryService service;
 
     @BeforeEach
     void setUp() {
         service = new QaSessionHistoryService(sessionMapper, messageMapper, answerMapper,
-                claimMapper, citationMapper, verifier, new ObjectMapper());
+                claimMapper, citationMapper, runMapper, verifier, new ObjectMapper());
     }
 
     @Test
@@ -69,6 +72,7 @@ class QaSessionHistoryServiceTest {
         assertThat(item.question()).isEqualTo("redacted question");
         assertThat(item.answer().actionSteps()).containsExactly("step one");
         assertThat(item.citations()).extracting(c -> c.citationNo()).containsExactly(1);
+        assertThat(item.citations().get(0)).hasNoNullFieldsOrProperties();
         assertThat(item.createdAt()).isEqualTo(LocalDateTime.of(2026, 7, 26, 9, 0));
         verify(verifier).verify(any(QaSession.class), eq(RAW_TOKEN), any());
         ArgumentCaptor<QueryWrapper<QaMessage>> messages = ArgumentCaptor.forClass(QueryWrapper.class);
@@ -86,19 +90,54 @@ class QaSessionHistoryServiceTest {
                 answer(102L, 202L, "ANSWER_NEW", "GENERATING"),
                 answer(101L, 201L, "ANSWER_OLD", "FAILED")));
         when(claimMapper.selectList(any())).thenReturn(List.of());
+        when(runMapper.selectList(any())).thenReturn(List.of(failedRun(101L, "CHAT_TIMEOUT")));
 
         PageVO<QaSessionHistoryItemVO> page = service.page(SESSION_ID, RAW_TOKEN, 1, 10);
 
         assertThat(page.getRecords()).extracting(QaSessionHistoryItemVO::sequenceNo).containsExactly(5, 3);
         assertThat(page.getRecords().get(0).degraded()).isFalse();
         assertThat(page.getRecords().get(1).degraded()).isTrue();
-        assertThat(page.getRecords().get(1).diagnosticCode()).isEqualTo("SAFE_REFUSAL");
+        assertThat(page.getRecords().get(1).diagnosticCode()).isEqualTo("CHAT_TIMEOUT");
         assertThatThrownBy(() -> page.getRecords().add(page.getRecords().get(0)))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> page.getRecords().get(0).citations().add(null))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
+    @Test
+    void bindsEveryHistoryLookupToTheValidatedSessionAndExcludesOtherSessionRows() {
+        QaSession validated = session(10L);
+        QaSession other = session(20L);
+        other.setPublicId("SESSION_B");
+        QaMessage ownQuestion = question(201L, 10L, 3, "session A redacted question");
+        QaMessage otherQuestion = question(202L, 20L, 7, "session B redacted question");
+        when(sessionMapper.selectOne(any())).thenReturn(validated);
+        when(messageMapper.selectPage(any(), any())).thenReturn(pageOf(ownQuestion));
+        when(answerMapper.selectList(any())).thenReturn(List.of(
+                answer(101L, ownQuestion.getId(), "ANSWER_A", "COMPLETED"),
+                answer(102L, otherQuestion.getId(), "ANSWER_B", "COMPLETED")));
+        when(claimMapper.selectList(any())).thenReturn(List.of(
+                claim(301L, 101L), claim(302L, 102L)));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation(301L, 1), citation(302L, 2)));
+
+        PageVO<QaSessionHistoryItemVO> page = service.page(SESSION_ID, RAW_TOKEN, 1, 10);
+
+        assertThat(page.getRecords()).extracting(QaSessionHistoryItemVO::answerId).containsExactly("ANSWER_A");
+        assertThat(page.getRecords().get(0).question()).isEqualTo("session A redacted question");
+        assertThat(page.getRecords().get(0).citations()).extracting(c -> c.citationNo()).containsExactly(1);
+        ArgumentCaptor<QueryWrapper<QaMessage>> messageQuery = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<QueryWrapper<QaAnswer>> answerQuery = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<QueryWrapper<QaAnswerClaim>> claimQuery = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(messageMapper).selectPage(any(), messageQuery.capture());
+        verify(answerMapper).selectList(answerQuery.capture());
+        verify(claimMapper).selectList(claimQuery.capture());
+        messageQuery.getValue().getSqlSegment();
+        answerQuery.getValue().getSqlSegment();
+        claimQuery.getValue().getSqlSegment();
+        assertThat(messageQuery.getValue().getParamNameValuePairs().values()).contains(10L).doesNotContain(20L);
+        assertThat(answerQuery.getValue().getParamNameValuePairs().values()).contains(201L).doesNotContain(202L);
+        assertThat(claimQuery.getValue().getParamNameValuePairs().values()).contains(101L).doesNotContain(102L);
+    }
     @Test
     void rejectsPageSizesAboveThePublicHundredRowCap() {
         assertThatThrownBy(() -> service.page(SESSION_ID, RAW_TOKEN, 1, 101))
@@ -159,6 +198,13 @@ class QaSessionHistoryServiceTest {
         return answer;
     }
 
+    private AiGenerationRun failedRun(long answerId, String diagnosticCode) {
+        AiGenerationRun run = new AiGenerationRun();
+        run.setAnswerId(answerId);
+        run.setStatus("FAILED");
+        run.setErrorCode(diagnosticCode);
+        return run;
+    }
     private QaAnswerClaim claim(long id, long answerId) {
         QaAnswerClaim claim = new QaAnswerClaim();
         claim.setId(id);

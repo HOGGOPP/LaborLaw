@@ -9,7 +9,7 @@ public record QaSessionHistoryItemVO(
         String question,
         String status,
         QaAskAnswerVO answer,
-        List<QaAskCitationVO> citations,
+        List<QaSessionHistoryCitationVO> citations,
         boolean degraded,
         String diagnosticCode,
         LocalDateTime createdAt,
