@@ -21,7 +21,7 @@ function Start-LocalBackend {
     $javaCommand = Get-Command 'java.exe' -ErrorAction Stop
     $javaPath = [IO.Path]::GetFullPath($javaCommand.Source)
     $logDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'logs/backend'))
-    [Environment]::SetEnvironmentVariable('FLYWAY_ENABLED', 'true', 'Process')
+
     Start-TrackedProcess -Name 'backend' -FilePath $javaPath -ArgumentList @(
         '-jar', (Quote-CommandArgument $jars[0].FullName),
         '--spring.flyway.enabled=true') `
@@ -40,7 +40,8 @@ function Start-LocalBackend {
 function Start-LocalFrontend {
     $frontendUri = 'http://127.0.0.1:5173/'
     if (Test-TrackedProcess -Name 'frontend') {
-        Wait-HttpEndpoint -Uri $frontendUri -TimeoutSeconds 30 | Out-Null
+        Wait-HttpEndpoint -Uri $frontendUri -TimeoutSeconds 30 `
+            -ExpectedStatusCode 200 | Out-Null
         Write-Output 'Project-local frontend is already running.'
         return
     }
@@ -54,34 +55,46 @@ function Start-LocalFrontend {
     $nodeCommand = Get-Command 'node.exe' -ErrorAction Stop
     $nodePath = [IO.Path]::GetFullPath($nodeCommand.Source)
     $logDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'logs/frontend'))
-    $secretNames = @(
-        'ZAI_API_KEY', 'RAG_AI_EMBEDDING_API_KEY', 'RAG_AI_CHAT_API_KEY',
-        'DB_URL', 'DB_USERNAME', 'DB_PASSWORD', 'ADMIN_API_TOKEN')
-    $savedValues = @{}
-    try {
-        foreach ($name in $secretNames) {
-            $savedValues[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-            [Environment]::SetEnvironmentVariable($name, $null, 'Process')
-        }
+    Invoke-WithFrontendEnvironment -Action {
         Start-TrackedProcess -Name 'frontend' -FilePath $nodePath -ArgumentList @(
             (Quote-CommandArgument $vitePath), '--host', '127.0.0.1',
             '--port', '5173', '--strictPort') `
             -WorkingDirectory $frontendDirectory `
             -StandardOutputPath (Join-Path $logDirectory 'frontend.out.log') `
             -StandardErrorPath (Join-Path $logDirectory 'frontend.err.log') | Out-Null
-    } finally {
-        foreach ($name in $secretNames) {
-            [Environment]::SetEnvironmentVariable($name, $savedValues[$name], 'Process')
-        }
     }
-    Wait-HttpEndpoint -Uri $frontendUri -TimeoutSeconds 60 | Out-Null
+    Wait-HttpEndpoint -Uri $frontendUri -TimeoutSeconds 60 `
+        -ExpectedStatusCode 200 | Out-Null
     Write-Output 'Started project-local frontend on 127.0.0.1:5173.'
 }
 
 Initialize-LocalRoot
 Import-LocalEnvironment -RejectPlaceholders
-& (Join-Path $PSScriptRoot 'start-local-mysql.ps1')
-& (Join-Path $PSScriptRoot 'start-local-elasticsearch.ps1')
-Start-LocalBackend
-Start-LocalFrontend
+$components = @(
+    [pscustomobject]@{
+        Name = 'mysql'
+        IsRunning = { Test-TrackedProcess -Name 'mysql' }
+        Start = { & (Join-Path $PSScriptRoot 'start-local-mysql.ps1') }
+        Stop = { Stop-VerifiedProcess -Name 'mysql' }
+    },
+    [pscustomobject]@{
+        Name = 'elasticsearch'
+        IsRunning = { Test-TrackedProcess -Name 'elasticsearch' }
+        Start = { & (Join-Path $PSScriptRoot 'start-local-elasticsearch.ps1') }
+        Stop = { Stop-VerifiedProcess -Name 'elasticsearch' }
+    },
+    [pscustomobject]@{
+        Name = 'backend'
+        IsRunning = { Test-TrackedProcess -Name 'backend' }
+        Start = { Start-LocalBackend }
+        Stop = { Stop-VerifiedProcess -Name 'backend' }
+    },
+    [pscustomobject]@{
+        Name = 'frontend'
+        IsRunning = { Test-TrackedProcess -Name 'frontend' }
+        Start = { Start-LocalFrontend }
+        Stop = { Stop-VerifiedProcess -Name 'frontend' }
+    }
+)
+Invoke-LocalStackStart -Components $components
 Write-Output 'Portable local stack is ready.'

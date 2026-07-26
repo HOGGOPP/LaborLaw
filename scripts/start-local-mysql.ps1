@@ -39,9 +39,33 @@ function Wait-MySqlReady(
     throw "Timed out waiting for MySQL SQL readiness as $UserName."
 }
 
+function Wait-MySqlAdministrativeReady(
+    [string]$ClientPath,
+    [string]$ConfiguredPassword,
+    [int]$TimeoutSeconds
+) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        try {
+            Invoke-MySqlStatement -ClientPath $ClientPath -UserName 'root' `
+                -Password $ConfiguredPassword -Sql 'SELECT 1;'
+            return $true
+        } catch {
+        }
+        try {
+            Invoke-MySqlStatement -ClientPath $ClientPath -UserName 'root' `
+                -Password '' -Sql 'SELECT 1;'
+            return $false
+        } catch {
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $deadline)
+    throw 'Timed out waiting for project-local MySQL administrative readiness.'
+}
 Initialize-LocalRoot
 Import-LocalEnvironment
 Assert-RequiredEnvironment -RejectPlaceholders -Names @('DB_USERNAME', 'DB_PASSWORD')
+Assert-AsciiMySqlPassword -Password $env:DB_PASSWORD | Out-Null
 if ($env:DB_USERNAME -ne 'laborlaw_app') {
     throw 'DB_USERNAME must be laborlaw_app for the portable local database.'
 }
@@ -59,6 +83,8 @@ $logDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'logs/mysql')
 $runDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'run'))
 $mysqlIni = Assert-UnderLocalRoot((Join-Path $mysqlDirectory 'my.ini'))
 $serverPidPath = Assert-UnderLocalRoot((Join-Path $runDirectory 'mysql-server.pid'))
+$configuredMarker = Assert-UnderLocalRoot(
+    (Join-Path $mysqlDirectory '.project-account-configured'))
 $errorLog = Assert-UnderLocalRoot((Join-Path $logDirectory 'mysqld.log'))
 $basedirValue = ConvertTo-PortablePath $mysqlHome
 $datadirValue = ConvertTo-PortablePath $dataDirectory
@@ -94,27 +120,45 @@ if ($newDataDirectory) {
         throw ('MySQL initialization failed. Inspect the project-local logs ' + "under $logDirectory.")
     }
 }
-if (Test-TrackedProcess -Name 'mysql') {
+$mysqlTracked = Test-TrackedProcess -Name 'mysql'
+$mysqlProvisioned = Test-Path -LiteralPath $configuredMarker -PathType Leaf
+$startupMode = Get-MySqlStartupMode `
+    -Tracked $mysqlTracked `
+    -Provisioned $mysqlProvisioned
+if ($startupMode -eq 'VerifyReady') {
     Wait-MySqlReady -ClientPath $mysqlClient -UserName $env:DB_USERNAME `
-        -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' -TimeoutSeconds 30
-    Write-Output 'Project-local MySQL is already running.'
+        -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' `
+        -TimeoutSeconds 30
+    Write-Output 'Project-local MySQL is already running and provisioned.'
     return
 }
-Assert-PortAvailable -HostName '127.0.0.1' -Port 3306 -Component 'MySQL'
-$standardOutput = Assert-UnderLocalRoot((Join-Path $logDirectory 'mysqld.out.log'))
-$standardError = Assert-UnderLocalRoot((Join-Path $logDirectory 'mysqld.err.log'))
-Start-TrackedProcess -Name 'mysql' -FilePath $mysqld -ArgumentList @(
-    "--defaults-file=$(Quote-CommandArgument $mysqlIni)") `
-    -WorkingDirectory $mysqlDirectory -StandardOutputPath $standardOutput `
-    -StandardErrorPath $standardError | Out-Null
-Wait-TcpPort -HostName '127.0.0.1' -Port 3306 -TimeoutSeconds 60
-$configuredMarker = Assert-UnderLocalRoot((Join-Path $mysqlDirectory '.project-account-configured'))
-$rootPassword = $env:DB_PASSWORD
-if ($newDataDirectory -or -not (Test-Path -LiteralPath $configuredMarker -PathType Leaf)) {
-    $rootPassword = ''
+
+if ($startupMode -like 'Start*') {
+    Assert-PortAvailable -HostName '127.0.0.1' -Port 3306 -Component 'MySQL'
+    $standardOutput = Assert-UnderLocalRoot(
+        (Join-Path $logDirectory 'mysqld.out.log'))
+    $standardError = Assert-UnderLocalRoot(
+        (Join-Path $logDirectory 'mysqld.err.log'))
+    Start-TrackedProcess -Name 'mysql' -FilePath $mysqld -ArgumentList @(
+        "--defaults-file=$(Quote-CommandArgument $mysqlIni)") `
+        -WorkingDirectory $mysqlDirectory -StandardOutputPath $standardOutput `
+        -StandardErrorPath $standardError | Out-Null
 }
-Wait-MySqlReady -ClientPath $mysqlClient -UserName 'root' `
-    -Password $rootPassword -TimeoutSeconds 60
+Wait-TcpPort -HostName '127.0.0.1' -Port 3306 -TimeoutSeconds 60
+if ($startupMode -eq 'StartAndVerify') {
+    Wait-MySqlReady -ClientPath $mysqlClient -UserName $env:DB_USERNAME `
+        -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' `
+        -TimeoutSeconds 30
+    Write-Output 'Started project-local MySQL with existing provisioning.'
+    return
+}
+
+$usesConfiguredRootPassword = Wait-MySqlAdministrativeReady `
+    -ClientPath $mysqlClient `
+    -ConfiguredPassword $env:DB_PASSWORD `
+    -TimeoutSeconds 60
+$rootPassword = ''
+if ($usesConfiguredRootPassword) { $rootPassword = $env:DB_PASSWORD }
 $escapedPassword = Escape-MySqlLiteral $env:DB_PASSWORD
 $accountSql = @(
     'CREATE DATABASE IF NOT EXISTS `legal_contract_assistant` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;',
@@ -125,9 +169,18 @@ $accountSql = @(
     "ALTER USER 'root'@'localhost' IDENTIFIED BY '__LOCAL_PASSWORD__';"
 ) -join [Environment]::NewLine
 $accountSql = $accountSql.Replace('__LOCAL_PASSWORD__', $escapedPassword)
-Invoke-MySqlStatement -ClientPath $mysqlClient -UserName 'root' `
-    -Password $rootPassword -Sql $accountSql
-'configured' | Set-Content -LiteralPath $configuredMarker -Encoding ASCII
-Wait-MySqlReady -ClientPath $mysqlClient -UserName $env:DB_USERNAME `
-    -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' -TimeoutSeconds 30
-Write-Output 'Started project-local MySQL on 127.0.0.1:3306.'
+Complete-MySqlProvisioning `
+    -Provision {
+        Invoke-MySqlStatement -ClientPath $mysqlClient -UserName 'root' `
+            -Password $rootPassword -Sql $accountSql
+    } `
+    -WaitUntilReady {
+        Wait-MySqlReady -ClientPath $mysqlClient -UserName $env:DB_USERNAME `
+            -Password $env:DB_PASSWORD -Database 'legal_contract_assistant' `
+            -TimeoutSeconds 30
+    } `
+    -WriteMarker {
+        'configured' | Set-Content `
+            -LiteralPath $configuredMarker -Encoding ASCII
+    }
+Write-Output 'Started and provisioned project-local MySQL on 127.0.0.1:3306.'

@@ -31,6 +31,60 @@ function Assert-Ordered(
     }
 }
 
+function Assert-ThrowsLike(
+    [scriptblock]$Action,
+    [string]$ExpectedMessage,
+    [string]$FailureMessage
+) {
+    $thrown = $null
+    try { & $Action } catch { $thrown = $_ }
+    if (-not $thrown) { throw $FailureMessage }
+    if ($thrown.Exception.Message -notlike $ExpectedMessage) {
+        throw ("$FailureMessage Unexpected message: " + $thrown.Exception.Message)
+    }
+}
+
+function Get-CommandParameterNames(
+    [string]$RelativePath,
+    [string]$CommandName
+) {
+    $tokens = $null
+    $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $projectRoot $RelativePath), [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) {
+        throw "Cannot inspect invalid PowerShell file: $RelativePath"
+    }
+    $commands = @($ast.FindAll({
+        param($node)
+        $node -is [Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq $CommandName
+    }, $true))
+    return @($commands | ForEach-Object {
+        $_.CommandElements |
+            Where-Object {
+                $_ -is [Management.Automation.Language.CommandParameterAst]
+            } |
+            ForEach-Object { $_.ParameterName }
+    })
+}
+function Get-CommandStartOffsets(
+    [string]$RelativePath,
+    [string]$CommandName
+) {
+    $tokens = $null
+    $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $projectRoot $RelativePath), [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) {
+        throw "Cannot inspect invalid PowerShell file: $RelativePath"
+    }
+    return @($ast.FindAll({
+        param($node)
+        $node -is [Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq $CommandName
+    }, $true) | ForEach-Object { $_.Extent.StartOffset })
+}
 $required = @(
     'config/dev.env.example.ps1',
     'scripts/local-stack-common.ps1',
@@ -104,6 +158,164 @@ if ($common -match '(?i)\[int\]\$Pid\b') {
     throw 'PowerShell helpers must not shadow the read-only automatic $PID variable.'
 }
 
+. (Join-Path $projectRoot 'scripts/local-stack-common.ps1')
+
+if (-not (Test-HttpStatusAccepted -ActualStatusCode 200 -ExpectedStatusCode 200)) {
+    throw 'HTTP 200 was rejected by exact frontend readiness policy.'
+}
+if (Test-HttpStatusAccepted -ActualStatusCode 204 -ExpectedStatusCode 200) {
+    throw 'HTTP 204 was accepted by exact frontend readiness policy.'
+}
+if (-not (Test-HttpStatusAccepted -ActualStatusCode 204)) {
+    throw 'Default dependency readiness stopped accepting successful 2xx responses.'
+}
+$expectedEsHome = Join-Path $projectRoot '.local/elasticsearch/elasticsearch-8.19.0'
+$expectedEsJava = Join-Path $expectedEsHome 'jdk/bin/java.exe'
+$expectedEsConfig = Join-Path $projectRoot '.local/elasticsearch-config'
+$expectedEsTokens = @(
+    "-Des.path.home=$expectedEsHome",
+    "-Des.path.conf=$expectedEsConfig",
+    'org.elasticsearch.launcher.CliToolLauncher'
+)
+$validEsIdentity = [pscustomobject]@{
+    ExecutablePath = $expectedEsJava
+    CommandLine = ('"{0}" "{1}" "{2}" "{3}"' -f
+        $expectedEsJava, $expectedEsTokens[0],
+        $expectedEsTokens[1], $expectedEsTokens[2])
+}
+Assert-ComponentProcessIdentity -Identity $validEsIdentity `
+    -ExpectedExecutable $expectedEsJava `
+    -RequiredCommandLineTokens $expectedEsTokens `
+    -Component 'Elasticsearch' | Out-Null
+
+$genericEsPoison = [pscustomobject]@{
+    ExecutablePath = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+    CommandLine = $validEsIdentity.CommandLine
+}
+Assert-ThrowsLike -Action {
+    Assert-ComponentProcessIdentity -Identity $genericEsPoison `
+        -ExpectedExecutable $expectedEsJava `
+        -RequiredCommandLineTokens $expectedEsTokens -Component 'Elasticsearch'
+} -ExpectedMessage 'Elasticsearch process executable mismatch:*' `
+    -FailureMessage 'A generic poisoned Elasticsearch PID was accepted.'
+
+$staleEsIdentity = [pscustomobject]@{
+    ExecutablePath = Join-Path $projectRoot `
+        '.local/elasticsearch/elasticsearch-8.18.0/jdk/bin/java.exe'
+    CommandLine = $validEsIdentity.CommandLine
+}
+Assert-ThrowsLike -Action {
+    Assert-ComponentProcessIdentity -Identity $staleEsIdentity `
+        -ExpectedExecutable $expectedEsJava `
+        -RequiredCommandLineTokens $expectedEsTokens -Component 'Elasticsearch'
+} -ExpectedMessage 'Elasticsearch process executable mismatch:*' `
+    -FailureMessage 'A stale Elasticsearch installation PID was accepted.'
+
+$tokenPoisonIdentity = [pscustomobject]@{
+    ExecutablePath = $expectedEsJava
+    CommandLine = ('"{0}" "{1}-poison" "{2}" "{3}"' -f
+        $expectedEsJava, $expectedEsTokens[0],
+        $expectedEsTokens[1], $expectedEsTokens[2])
+}
+Assert-ThrowsLike -Action {
+    Assert-ComponentProcessIdentity -Identity $tokenPoisonIdentity `
+        -ExpectedExecutable $expectedEsJava `
+        -RequiredCommandLineTokens $expectedEsTokens -Component 'Elasticsearch'
+} -ExpectedMessage 'Elasticsearch process command line mismatch:*' `
+    -FailureMessage 'A prefix-poisoned Elasticsearch path token was accepted.'
+
+$missingSignatureIdentity = [pscustomobject]@{
+    ExecutablePath = $expectedEsJava
+    CommandLine = ('"{0}" "{1}" "{2}"' -f
+        $expectedEsJava, $expectedEsTokens[0], $expectedEsTokens[1])
+}
+Assert-ThrowsLike -Action {
+    Assert-ComponentProcessIdentity -Identity $missingSignatureIdentity `
+        -ExpectedExecutable $expectedEsJava `
+        -RequiredCommandLineTokens $expectedEsTokens -Component 'Elasticsearch'
+} -ExpectedMessage 'Elasticsearch process command line mismatch:*' `
+    -FailureMessage 'Elasticsearch identity without its bootstrap signature was accepted.'
+
+$esPidParameters = Get-CommandParameterNames `
+    -RelativePath 'scripts/start-local-elasticsearch.ps1' `
+    -CommandName 'Write-PidRecord'
+foreach ($parameter in @('ExpectedExecutable', 'RequiredCommandLineTokens')) {
+    if ($esPidParameters -notcontains $parameter) {
+        throw "Elasticsearch PID recording is missing -$parameter."
+    }
+}
+Assert-AsciiMySqlPassword -Password 'Local-pass_123!' | Out-Null
+Assert-ThrowsLike -Action {
+    Assert-AsciiMySqlPassword -Password '本地-password'
+} -ExpectedMessage 'DB_PASSWORD must contain ASCII characters only*' `
+    -FailureMessage 'A non-ASCII MySQL password was accepted.'
+
+if ((Get-MySqlStartupMode -Tracked $true -Provisioned $true) -ne 'VerifyReady') {
+    throw 'Tracked provisioned MySQL did not choose readiness verification.'
+}
+if ((Get-MySqlStartupMode -Tracked $true -Provisioned $false) -ne 'ResumeProvisioning') {
+    throw 'Tracked unprovisioned MySQL did not choose resumable provisioning.'
+}
+if ((Get-MySqlStartupMode -Tracked $false -Provisioned $false) -ne 'StartAndProvision') {
+    throw 'Stopped unprovisioned MySQL did not choose start and provisioning.'
+}
+
+$provisionEvents = New-Object Collections.Generic.List[string]
+Complete-MySqlProvisioning `
+    -Provision { $provisionEvents.Add('provision') | Out-Null } `
+    -WaitUntilReady { $provisionEvents.Add('ready') | Out-Null } `
+    -WriteMarker { $provisionEvents.Add('marker') | Out-Null }
+if (($provisionEvents -join ',') -ne 'provision,ready,marker') {
+    throw 'MySQL provisioning did not order provision, readiness, then marker.'
+}
+
+$failedProvisionEvents = New-Object Collections.Generic.List[string]
+Assert-ThrowsLike -Action {
+    Complete-MySqlProvisioning `
+        -Provision { $failedProvisionEvents.Add('provision') | Out-Null } `
+        -WaitUntilReady {
+            $failedProvisionEvents.Add('ready') | Out-Null
+            throw 'readiness failed'
+        } `
+        -WriteMarker { $failedProvisionEvents.Add('marker') | Out-Null }
+} -ExpectedMessage 'readiness failed' `
+    -FailureMessage 'MySQL readiness failure was swallowed.'
+if (($failedProvisionEvents -join ',') -ne 'provision,ready') {
+    throw 'MySQL provision marker was written before successful readiness.'
+}
+
+$mysqlProvisionParameters = Get-CommandParameterNames `
+    -RelativePath 'scripts/start-local-mysql.ps1' `
+    -CommandName 'Complete-MySqlProvisioning'
+foreach ($parameter in @('Provision', 'WaitUntilReady', 'WriteMarker')) {
+    if ($mysqlProvisionParameters -notcontains $parameter) {
+        throw "MySQL provisioning call is missing -$parameter."
+    }
+}
+$mysqlStartupModeParameters = Get-CommandParameterNames `
+    -RelativePath 'scripts/start-local-mysql.ps1' `
+    -CommandName 'Get-MySqlStartupMode'
+foreach ($parameter in @('Tracked', 'Provisioned')) {
+    if ($mysqlStartupModeParameters -notcontains $parameter) {
+        throw "MySQL startup mode call is missing -$parameter."
+    }
+}
+$asciiPasswordOffsets = Get-CommandStartOffsets `
+    -RelativePath 'scripts/start-local-mysql.ps1' `
+    -CommandName 'Assert-AsciiMySqlPassword'
+$mysqlLaunchOffsets = @(
+    Get-CommandStartOffsets -RelativePath 'scripts/start-local-mysql.ps1' `
+        -CommandName 'Start-Process'
+    Get-CommandStartOffsets -RelativePath 'scripts/start-local-mysql.ps1' `
+        -CommandName 'Start-TrackedProcess'
+    Get-CommandStartOffsets -RelativePath 'scripts/start-local-mysql.ps1' `
+        -CommandName 'Complete-MySqlProvisioning'
+) | Sort-Object
+if ($asciiPasswordOffsets.Count -ne 1 -or
+    $mysqlLaunchOffsets.Count -lt 1 -or
+    $asciiPasswordOffsets[0] -ge $mysqlLaunchOffsets[0]) {
+    throw 'MySQL ASCII password contract is not enforced before launch/provisioning.'
+}
 $setup = Read-ProjectFile 'scripts/setup-local-deps.ps1'
 foreach ($literal in @(
     "`$mysqlVersion = '8.4.10'",
@@ -171,6 +383,91 @@ if ($elasticsearch -match '(?i)Stop-Process[^\r\n]+\$serverPid') {
     throw 'Elasticsearch startup must not stop an unverified PID-file process.'
 }
 
+$script:rollbackState = @{
+    mysql = $true
+    elasticsearch = $false
+    backend = $false
+    frontend = $false
+}
+$script:rollbackEvents = New-Object Collections.Generic.List[string]
+$rollbackComponents = @(
+    [pscustomobject]@{
+        Name = 'mysql'
+        IsRunning = { [bool]$script:rollbackState.mysql }
+        Start = { $script:rollbackEvents.Add('start:mysql') | Out-Null }
+        Stop = {
+            $script:rollbackEvents.Add('stop:mysql') | Out-Null
+            $script:rollbackState.mysql = $false
+        }
+    },
+    [pscustomobject]@{
+        Name = 'elasticsearch'
+        IsRunning = { [bool]$script:rollbackState.elasticsearch }
+        Start = {
+            $script:rollbackEvents.Add('start:elasticsearch') | Out-Null
+            $script:rollbackState.elasticsearch = $true
+        }
+        Stop = {
+            $script:rollbackEvents.Add('stop:elasticsearch') | Out-Null
+            $script:rollbackState.elasticsearch = $false
+        }
+    },
+    [pscustomobject]@{
+        Name = 'backend'
+        IsRunning = { [bool]$script:rollbackState.backend }
+        Start = {
+            $script:rollbackEvents.Add('start:backend') | Out-Null
+            $script:rollbackState.backend = $true
+            throw 'backend readiness failed'
+        }
+        Stop = {
+            $script:rollbackEvents.Add('stop:backend') | Out-Null
+            $script:rollbackState.backend = $false
+        }
+    },
+    [pscustomobject]@{
+        Name = 'frontend'
+        IsRunning = { [bool]$script:rollbackState.frontend }
+        Start = {
+            $script:rollbackEvents.Add('start:frontend') | Out-Null
+            $script:rollbackState.frontend = $true
+        }
+        Stop = {
+            $script:rollbackEvents.Add('stop:frontend') | Out-Null
+            $script:rollbackState.frontend = $false
+        }
+    }
+)
+Assert-ThrowsLike -Action {
+    Invoke-LocalStackStart -Components $rollbackComponents
+} -ExpectedMessage 'backend readiness failed' `
+    -FailureMessage 'Full-stack orchestration swallowed a startup failure.'
+$expectedRollbackEvents = @(
+    'start:mysql', 'start:elasticsearch', 'start:backend',
+    'stop:backend', 'stop:elasticsearch'
+) -join ','
+if (($script:rollbackEvents -join ',') -ne $expectedRollbackEvents) {
+    throw ("Rollback order/scope mismatch: " + ($script:rollbackEvents -join ','))
+}
+if (-not $script:rollbackState.mysql -or
+    $script:rollbackState.elasticsearch -or
+    $script:rollbackState.backend -or
+    $script:rollbackState.frontend) {
+    throw 'Rollback did not preserve only the pre-existing component.'
+}
+
+$orchestratorParameters = Get-CommandParameterNames `
+    -RelativePath 'scripts/start-local-stack.ps1' `
+    -CommandName 'Invoke-LocalStackStart'
+if ($orchestratorParameters -notcontains 'Components') {
+    throw 'Full-stack startup does not invoke the rollback orchestrator.'
+}
+$verifiedStopOffsets = Get-CommandStartOffsets `
+    -RelativePath 'scripts/start-local-stack.ps1' `
+    -CommandName 'Stop-VerifiedProcess'
+if ($verifiedStopOffsets.Count -ne 4) {
+    throw 'Every runtime rollback callback must use Stop-VerifiedProcess.'
+}
 $startStack = Read-ProjectFile 'scripts/start-local-stack.ps1'
 Assert-Contains $startStack 'Import-LocalEnvironment\s+-RejectPlaceholders' `
     'Full-stack start must reject placeholder environment values before launch.'
@@ -183,15 +480,134 @@ Assert-Ordered $startStack @(
 foreach ($literal in @(
     'spring.flyway.enabled=true',
     'http://127.0.0.1:8080/api/health',
-    'http://127.0.0.1:5173/',
-    "'ZAI_API_KEY'",
-    '[Environment]::SetEnvironmentVariable($name, $null, ''Process'')'
+    'http://127.0.0.1:5173/'
+
 )) {
     if ($startStack.IndexOf($literal, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
         throw "Full-stack start is missing required contract: $literal"
     }
 }
 
+$frontendEnvironmentNames = @(
+    'DB_LOCAL_STACK_CONTRACT',
+    'ZAI_LOCAL_STACK_CONTRACT',
+    'OPENAI_API_KEY',
+    'RAG_AI_ELASTICSEARCH_PASSWORD',
+    'ADMIN_ACCOUNTS',
+    'MYSQL_PWD',
+    'VITE_LOCAL_STACK_SECRET',
+    'VITE_API_BASE_URL',
+    'VITE_ADMIN_API_TOKEN',
+    'LOCAL_STACK_CONTRACT_UNRELATED',
+    'DB_CREATED_DURING_TEST',
+    'VITE_CREATED_DURING_TEST'
+)
+$originalFrontendEnvironment = @{}
+foreach ($name in $frontendEnvironmentNames) {
+    $originalFrontendEnvironment[$name] =
+        [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+try {
+    foreach ($name in @(
+        'DB_LOCAL_STACK_CONTRACT',
+        'ZAI_LOCAL_STACK_CONTRACT',
+        'OPENAI_API_KEY',
+        'RAG_AI_ELASTICSEARCH_PASSWORD',
+        'ADMIN_ACCOUNTS',
+        'MYSQL_PWD',
+        'VITE_LOCAL_STACK_SECRET'
+    )) {
+        [Environment]::SetEnvironmentVariable($name, 'before-value', 'Process')
+    }
+    [Environment]::SetEnvironmentVariable(
+        'VITE_API_BASE_URL', 'http://allowed-api', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'VITE_ADMIN_API_TOKEN', 'allowed-vite-token', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'LOCAL_STACK_CONTRACT_UNRELATED', 'unrelated-value', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'DB_CREATED_DURING_TEST', $null, 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'VITE_CREATED_DURING_TEST', $null, 'Process')
+
+    $script:frontendObservedEnvironment = @{}
+    Invoke-WithFrontendEnvironment -Action {
+        foreach ($name in $frontendEnvironmentNames) {
+            $script:frontendObservedEnvironment[$name] =
+                [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        [Environment]::SetEnvironmentVariable(
+            'DB_LOCAL_STACK_CONTRACT', 'mutated-during-action', 'Process')
+        [Environment]::SetEnvironmentVariable(
+            'DB_CREATED_DURING_TEST', 'created-during-action', 'Process')
+        [Environment]::SetEnvironmentVariable(
+            'VITE_CREATED_DURING_TEST', 'created-during-action', 'Process')
+        [Environment]::SetEnvironmentVariable(
+            'VITE_API_BASE_URL', 'mutated-allowed-value', 'Process')
+        [Environment]::SetEnvironmentVariable(
+            'VITE_ADMIN_API_TOKEN', 'mutated-allowed-token', 'Process')
+    }
+
+    foreach ($name in @(
+        'DB_LOCAL_STACK_CONTRACT',
+        'ZAI_LOCAL_STACK_CONTRACT',
+        'OPENAI_API_KEY',
+        'RAG_AI_ELASTICSEARCH_PASSWORD',
+        'ADMIN_ACCOUNTS',
+        'MYSQL_PWD',
+        'VITE_LOCAL_STACK_SECRET'
+    )) {
+        if ($null -ne $script:frontendObservedEnvironment[$name]) {
+            throw "Frontend inherited scrubbed environment value: $name"
+        }
+        if ([Environment]::GetEnvironmentVariable($name, 'Process') -ne
+            'before-value') {
+            throw "Frontend environment was not restored exactly: $name"
+        }
+    }
+    if ($script:frontendObservedEnvironment.VITE_API_BASE_URL -ne
+        'http://allowed-api' -or
+        $script:frontendObservedEnvironment.VITE_ADMIN_API_TOKEN -ne
+        'allowed-vite-token') {
+        throw 'Frontend lost an explicitly allowlisted VITE value.'
+    }
+    if ($script:frontendObservedEnvironment.LOCAL_STACK_CONTRACT_UNRELATED -ne
+        'unrelated-value') {
+        throw 'Frontend scrubbed an unrelated environment value.'
+    }
+    if ([Environment]::GetEnvironmentVariable(
+        'VITE_API_BASE_URL', 'Process') -ne 'http://allowed-api' -or
+        [Environment]::GetEnvironmentVariable(
+        'VITE_ADMIN_API_TOKEN', 'Process') -ne 'allowed-vite-token') {
+        throw 'Frontend allowlisted environment values were not restored exactly.'
+    }
+    foreach ($name in @('DB_CREATED_DURING_TEST', 'VITE_CREATED_DURING_TEST')) {
+        if ($null -ne [Environment]::GetEnvironmentVariable($name, 'Process')) {
+            throw "Frontend environment did not remove newly created value: $name"
+        }
+    }
+} finally {
+    foreach ($name in $frontendEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable(
+            $name, $originalFrontendEnvironment[$name], 'Process')
+    }
+}
+
+$frontendWrapperParameters = Get-CommandParameterNames `
+    -RelativePath 'scripts/start-local-stack.ps1' `
+    -CommandName 'Invoke-WithFrontendEnvironment'
+if ($frontendWrapperParameters -notcontains 'Action') {
+    throw 'Frontend launch does not use the environment allowlist wrapper.'
+}
+if ($startStack -match 'FLYWAY_ENABLED') {
+    throw 'Backend start leaks redundant FLYWAY_ENABLED into the caller environment.'
+}
+$waitHttpParameters = Get-CommandParameterNames `
+    -RelativePath 'scripts/start-local-stack.ps1' `
+    -CommandName 'Wait-HttpEndpoint'
+if ($waitHttpParameters -notcontains 'ExpectedStatusCode') {
+    throw 'Frontend readiness does not require an explicit HTTP status.'
+}
 $import = Read-ProjectFile 'scripts/import-local-knowledge.ps1'
 Assert-Contains $import "Invoke-RestMethod\s+``?\s*\r?\n\s*-Method Post" `
     'Knowledge import must POST through Invoke-RestMethod.'

@@ -21,8 +21,11 @@ Initialize-LocalRoot
 $elasticsearchHome = Assert-UnderLocalRoot(
     (Join-Path $script:LocalRoot 'elasticsearch/elasticsearch-8.19.0'))
 $elasticsearchBat = Join-Path $elasticsearchHome 'bin/elasticsearch.bat'
-if (-not (Test-Path -LiteralPath $elasticsearchBat -PathType Leaf)) {
-    throw "Elasticsearch executable not found: $elasticsearchBat"
+$elasticsearchJava = Join-Path $elasticsearchHome 'jdk/bin/java.exe'
+foreach ($executable in @($elasticsearchBat, $elasticsearchJava)) {
+    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+        throw "Elasticsearch executable not found: $executable"
+    }
 }
 $configurationDirectory = Ensure-LocalDirectory(
     (Join-Path $script:LocalRoot 'elasticsearch-config'))
@@ -72,7 +75,14 @@ try {
 }
 try {
     $serverPid = Wait-PidFile -Path $serverPidPath -TimeoutSeconds 30
-    Write-PidRecord -Name 'elasticsearch' -ProcessId $serverPid | Out-Null
+    $identityTokens = @(
+        "-Des.path.home=$elasticsearchHome",
+        "-Des.path.conf=$configurationDirectory",
+        'org.elasticsearch.launcher.CliToolLauncher'
+    )
+    Write-PidRecord -Name 'elasticsearch' -ProcessId $serverPid `
+        -ExpectedExecutable $elasticsearchJava `
+        -RequiredCommandLineTokens $identityTokens | Out-Null
 } catch {
     if ($launcher) { Stop-Process -Id $launcher.Id -ErrorAction SilentlyContinue }
     throw

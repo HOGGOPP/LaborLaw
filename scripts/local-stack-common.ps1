@@ -72,6 +72,81 @@ function Import-LocalEnvironment([switch]$RejectPlaceholders) {
     }
 }
 
+function Assert-AsciiMySqlPassword([string]$Password) {
+    if ([string]::IsNullOrWhiteSpace($Password)) {
+        throw 'DB_PASSWORD must be non-empty.'
+    }
+    foreach ($character in $Password.ToCharArray()) {
+        $codePoint = [int][char]$character
+        if ($codePoint -lt 33 -or $codePoint -gt 126) {
+            throw ('DB_PASSWORD must contain ASCII characters only ' +
+                '(printable characters without spaces).')
+        }
+    }
+    return $Password
+}
+
+function Get-MySqlStartupMode([bool]$Tracked, [bool]$Provisioned) {
+    if ($Tracked -and $Provisioned) { return 'VerifyReady' }
+    if ($Tracked) { return 'ResumeProvisioning' }
+    if ($Provisioned) { return 'StartAndVerify' }
+    return 'StartAndProvision'
+}
+
+function Complete-MySqlProvisioning(
+    [scriptblock]$Provision,
+    [scriptblock]$WaitUntilReady,
+    [scriptblock]$WriteMarker
+) {
+    & $Provision
+    & $WaitUntilReady
+    & $WriteMarker
+}
+
+function Test-IsAllowedFrontendEnvironmentName([string]$Name) {
+    return @('VITE_API_BASE_URL', 'VITE_ADMIN_API_TOKEN') -contains $Name
+}
+
+function Test-IsManagedFrontendEnvironmentName([string]$Name) {
+    if (Test-IsAllowedFrontendEnvironmentName -Name $Name) { return $true }
+    if ($Name -eq 'MYSQL_PWD') { return $true }
+    return $Name -match '(?i)^(RAG_AI_|DB_|ZAI_|OPENAI_|ADMIN_|VITE_)'
+}
+
+function Test-ShouldScrubFrontendEnvironmentName([string]$Name) {
+    return (Test-IsManagedFrontendEnvironmentName -Name $Name) -and
+        -not (Test-IsAllowedFrontendEnvironmentName -Name $Name)
+}
+
+function Invoke-WithFrontendEnvironment([scriptblock]$Action) {
+    $originalValues = @{}
+    $before = [Environment]::GetEnvironmentVariables('Process')
+    foreach ($entryName in @($before.Keys)) {
+        $name = [string]$entryName
+        if (Test-IsManagedFrontendEnvironmentName -Name $name) {
+            $originalValues[$name] = [string]$before[$entryName]
+        }
+        if (Test-ShouldScrubFrontendEnvironmentName -Name $name) {
+            [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+        }
+    }
+    try {
+        & $Action
+    } finally {
+        $after = [Environment]::GetEnvironmentVariables('Process')
+        foreach ($entryName in @($after.Keys)) {
+            $name = [string]$entryName
+            if (Test-IsManagedFrontendEnvironmentName -Name $name) {
+                [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+            }
+        }
+        foreach ($name in $originalValues.Keys) {
+            [Environment]::SetEnvironmentVariable(
+                [string]$name, [string]$originalValues[$name], 'Process')
+        }
+    }
+}
+
 function Test-TcpPort([string]$HostName, [int]$Port) {
     $client = New-Object Net.Sockets.TcpClient
     try {
@@ -103,17 +178,33 @@ function Wait-TcpPort(
     throw "Timed out waiting for ${HostName}:$Port"
 }
 
-function Wait-HttpEndpoint([string]$Uri, [int]$TimeoutSeconds, [int]$RequestTimeoutSeconds = 5) {
+function Test-HttpStatusAccepted(
+    [int]$ActualStatusCode,
+    [int]$ExpectedStatusCode = 0
+) {
+    if ($ExpectedStatusCode -gt 0) {
+        return $ActualStatusCode -eq $ExpectedStatusCode
+    }
+    return $ActualStatusCode -ge 200 -and $ActualStatusCode -lt 300
+}
+function Wait-HttpEndpoint(
+    [string]$Uri,
+    [int]$TimeoutSeconds,
+    [int]$RequestTimeoutSeconds = 5,
+    [int]$ExpectedStatusCode = 0
+) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
         try {
-            $response = Invoke-WebRequest -UseBasicParsing -Uri $Uri -TimeoutSec $RequestTimeoutSeconds
-            if ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300) {
-                return $response
-            }
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $Uri `
+                -TimeoutSec $RequestTimeoutSeconds
+            $accepted = Test-HttpStatusAccepted `
+                -ActualStatusCode $response.StatusCode `
+                -ExpectedStatusCode $ExpectedStatusCode
+            if ($accepted) { return $response }
         } catch {
-            Start-Sleep -Milliseconds 500
         }
+        Start-Sleep -Milliseconds 500
     } while ((Get-Date) -lt $deadline)
     throw "Timed out waiting for HTTP endpoint: $Uri"
 }
@@ -146,7 +237,53 @@ function Get-ProcessIdentity([int]$ProcessId) {
     }
 }
 
-function Write-PidRecord([string]$Name, [int]$ProcessId) {
+function Test-CommandLineHasExactToken(
+    [string]$CommandLine,
+    [string]$Token
+) {
+    if ([string]::IsNullOrWhiteSpace($Token)) { return $false }
+    $escapedToken = [regex]::Escape($Token)
+    $alternatives = @()
+    $alternatives += '"' + $escapedToken + '"'
+    $alternatives += $escapedToken
+    $equalsIndex = $Token.IndexOf('=')
+    if ($equalsIndex -gt 0) {
+        $key = [regex]::Escape($Token.Substring(0, $equalsIndex + 1))
+        $value = [regex]::Escape($Token.Substring($equalsIndex + 1))
+        $alternatives += $key + '"' + $value + '"'
+    }
+    $pattern = '(?i)(?:^|\s)(?:' + ($alternatives -join '|') + ')(?=\s|$)'
+    return [regex]::IsMatch($CommandLine, $pattern)
+}
+
+function Assert-ComponentProcessIdentity(
+    [object]$Identity,
+    [string]$ExpectedExecutable,
+    [string[]]$RequiredCommandLineTokens,
+    [string]$Component
+) {
+    if (-not $Identity) { throw "$Component process identity is missing." }
+    $actualExecutable = [IO.Path]::GetFullPath([string]$Identity.ExecutablePath)
+    $expectedPath = [IO.Path]::GetFullPath($ExpectedExecutable)
+    if (-not $actualExecutable.Equals(
+        $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "$Component process executable mismatch: $actualExecutable"
+    }
+    foreach ($token in $RequiredCommandLineTokens) {
+        if (-not (Test-CommandLineHasExactToken `
+            -CommandLine ([string]$Identity.CommandLine) -Token $token)) {
+            throw "$Component process command line mismatch: missing exact token $token"
+        }
+    }
+    return $Identity
+}
+
+function Write-PidRecord(
+    [string]$Name,
+    [int]$ProcessId,
+    [string]$ExpectedExecutable = '',
+    [string[]]$RequiredCommandLineTokens = @()
+) {
     $identity = $null
     $deadline = (Get-Date).AddSeconds(5)
     do {
@@ -154,7 +291,13 @@ function Write-PidRecord([string]$Name, [int]$ProcessId) {
         if (-not $identity) { Start-Sleep -Milliseconds 100 }
     } while (-not $identity -and (Get-Date) -lt $deadline)
     if (-not $identity) { throw "Cannot record $Name because PID $ProcessId exited during startup." }
-    if ($identity.CommandLine.IndexOf($script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedExecutable)) {
+        Assert-ComponentProcessIdentity -Identity $identity `
+            -ExpectedExecutable $ExpectedExecutable `
+            -RequiredCommandLineTokens $RequiredCommandLineTokens `
+            -Component $Name | Out-Null
+    } elseif ($identity.CommandLine.IndexOf(
+        $script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
         throw ("Cannot record $Name because its command line does not contain " +
             "this project root: $($identity.CommandLine)")
     }
@@ -239,6 +382,54 @@ function Start-TrackedProcess(
         throw
     }
     return $process
+}
+
+function Invoke-LocalStackStart([object[]]$Components) {
+    $newlyStarted = New-Object Collections.Generic.List[object]
+    try {
+        foreach ($component in $Components) {
+            foreach ($property in @('Name', 'IsRunning', 'Start', 'Stop')) {
+                if ($null -eq $component.$property) {
+                    throw "Invalid local-stack component; missing $property."
+                }
+            }
+            $wasRunning = [bool](& $component.IsRunning)
+            try {
+                & $component.Start
+            } catch {
+                if (-not $wasRunning) {
+                    try {
+                        if ([bool](& $component.IsRunning)) {
+                            $newlyStarted.Add($component)
+                        }
+                    } catch {
+                    }
+                }
+                throw
+            }
+            $isRunning = [bool](& $component.IsRunning)
+            if (-not $isRunning) {
+                throw "$($component.Name) did not produce verified PID metadata."
+            }
+            if (-not $wasRunning) { $newlyStarted.Add($component) }
+        }
+    } catch {
+        $startupError = $_
+        $rollbackErrors = New-Object Collections.Generic.List[string]
+        for ($index = $newlyStarted.Count - 1; $index -ge 0; $index--) {
+            try {
+                & $newlyStarted[$index].Stop
+            } catch {
+                $rollbackErrors.Add(
+                    "$($newlyStarted[$index].Name): $($_.Exception.Message)")
+            }
+        }
+        if ($rollbackErrors.Count -gt 0) {
+            throw ("$($startupError.Exception.Message) Rollback failure(s): " +
+                ($rollbackErrors -join '; '))
+        }
+        throw $startupError
+    }
 }
 
 function Stop-VerifiedProcess([string]$Name) {
