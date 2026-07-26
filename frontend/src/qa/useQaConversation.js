@@ -1,0 +1,155 @@
+import { reactive } from 'vue'
+import * as qaApi from '../api/qaAsk'
+import * as browserSessionStore from './sessionStore'
+
+const TERMINAL_PHASES = {
+  COMPLETED: 'completed',
+  INSUFFICIENT: 'insufficient',
+  REFUSED: 'refused',
+  FAILED: 'failed'
+}
+
+function wait(milliseconds) {
+  return new Promise(resolve => setTimeout(resolve, milliseconds))
+}
+
+function errorStatus(error) {
+  return error?.response?.status ?? error?.responseStatus
+}
+
+function toError(error) {
+  return error instanceof Error ? error : new Error(error?.message || 'QA request failed')
+}
+
+export function useQaConversation({
+  api = qaApi,
+  sessionStore = browserSessionStore,
+  pollIntervalMs = 1000,
+  pollTimeoutMs = 30000,
+  createRequestId = () => crypto.randomUUID()
+} = {}) {
+  const state = reactive({
+    phase: 'idle',
+    question: '',
+    request: null,
+    result: null,
+    error: null
+  })
+  let generation = 0
+
+  function isCurrent(requestGeneration) {
+    return generation === requestGeneration
+  }
+
+  function fail(error, requestGeneration) {
+    if (!isCurrent(requestGeneration)) return
+    state.phase = 'failed'
+    state.error = toError(error)
+  }
+
+  function saveIssuedSession(response) {
+    if (response?.sessionId && response?.sessionToken) {
+      sessionStore.saveQaSession({
+        sessionId: response.sessionId,
+        sessionToken: response.sessionToken
+      })
+    }
+  }
+
+  async function send(request, requestGeneration) {
+    const session = sessionStore.loadQaSession()
+    const payload = {
+      ...request,
+      ...(session ? { sessionId: session.sessionId } : {})
+    }
+
+    try {
+      const response = await api.askQuestion(payload, session?.sessionToken)
+      if (!isCurrent(requestGeneration)) return null
+
+      saveIssuedSession(response)
+      if (response?.sessionId) {
+        request.sessionId = response.sessionId
+      }
+      return response
+    } catch (error) {
+      if (errorStatus(error) === 401 || errorStatus(error) === 403) {
+        sessionStore.clearQaSession()
+      }
+      fail(error, requestGeneration)
+      return null
+    }
+  }
+
+  function applyResponse(response, requestGeneration) {
+    if (!response || !isCurrent(requestGeneration)) return false
+    if (response.status === 'GENERATING') {
+      state.phase = 'generating'
+      return true
+    }
+
+    state.result = response
+    state.phase = TERMINAL_PHASES[response.status] || 'failed'
+    state.error = state.phase === 'failed'
+      ? new Error(response.diagnosticCode || 'QA request failed')
+      : null
+    return false
+  }
+
+  async function poll(request, requestGeneration) {
+    const deadline = Date.now() + pollTimeoutMs
+    while (isCurrent(requestGeneration) && Date.now() < deadline) {
+      await wait(Math.min(pollIntervalMs, deadline - Date.now()))
+      if (!isCurrent(requestGeneration) || Date.now() >= deadline) break
+
+      const response = await send(request, requestGeneration)
+      if (!applyResponse(response, requestGeneration)) return
+    }
+
+    if (isCurrent(requestGeneration)) {
+      fail(new Error('QA generation timed out'), requestGeneration)
+    }
+  }
+
+  async function run(request, requestGeneration) {
+    state.phase = 'submitting'
+    state.question = request.question
+    state.request = request
+    state.result = null
+    state.error = null
+
+    const response = await send(request, requestGeneration)
+    if (applyResponse(response, requestGeneration)) {
+      await poll(request, requestGeneration)
+    }
+  }
+
+  function submit(question, { jurisdictionCode = 'CN', asOfDate } = {}) {
+    const requestGeneration = ++generation
+    const request = {
+      clientRequestId: createRequestId(),
+      question,
+      jurisdictionCode,
+      ...(asOfDate ? { asOfDate } : {})
+    }
+    return run(request, requestGeneration)
+  }
+
+  function retry() {
+    if (!state.request) return Promise.resolve()
+    const requestGeneration = ++generation
+    return run({ ...state.request }, requestGeneration)
+  }
+
+  function newSession() {
+    generation += 1
+    sessionStore.clearQaSession()
+    state.phase = 'idle'
+    state.question = ''
+    state.request = null
+    state.result = null
+    state.error = null
+  }
+
+  return { state, submit, retry, newSession }
+}
