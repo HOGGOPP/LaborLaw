@@ -132,6 +132,10 @@ public class EsIndexService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", defaultText(embedding.getModel(), "qwen3-embedding:4b"));
         body.put("input", content);
+        Integer dimension = embedding.getDimension();
+        if (dimension != null && dimension > 0) {
+            body.put("dimensions", contentVectorDimension());
+        }
 
         HttpRequest.Builder builder = HttpRequest.newBuilder(embeddingUri())
                 .timeout(REQUEST_TIMEOUT)

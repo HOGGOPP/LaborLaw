@@ -97,7 +97,10 @@ class ChatGenerationGatewayTest {
                   "usage": {"prompt_tokens": 12, "completion_tokens": 8}
                 }
                 """);
-        ChatGenerationGateway gateway = gateway(properties(baseUrl() + "/v1", "qwen2.5:7b", null));
+        RagAiProperties properties = properties(baseUrl() + "/v1", "qwen2.5:7b", null);
+        properties.getChat().setStructuredOutputMode(
+                RagAiProperties.StructuredOutputMode.JSON_SCHEMA);
+        ChatGenerationGateway gateway = gateway(properties);
 
         ChatGenerationResponse response = gateway.generate(
                 request("system prompt", "question text", List.of("context one", "context two"),
@@ -127,6 +130,29 @@ class ChatGenerationGatewayTest {
         assertThat(body.path("response_format").path("json_schema").path("strict").asBoolean()).isTrue();
         assertThat(body.path("response_format").path("json_schema").path("schema").path("type").asText())
                 .isEqualTo("object");
+    }
+
+    @Test
+    void sendsJsonObjectAndSchemaInstructionForZhipuCompatibleMode() throws Exception {
+        startServer(200, successResponse());
+        RagAiProperties properties = properties(baseUrl() + "/v1", "chat-model", null);
+        properties.getChat().setStructuredOutputMode(
+                RagAiProperties.StructuredOutputMode.JSON_OBJECT);
+        ChatGenerationGateway gateway = gateway(properties);
+        String responseSchema = """
+                {"type":"object","properties":{"conclusionSummary":{"type":"string"}}}
+                """;
+
+        gateway.generate(request("system prompt", "question text", List.of("context"),
+                responseSchema, "req-zhipu"));
+
+        JsonNode body = objectMapper.readTree(capturedRequest.get().body());
+        assertThat(body.at("/response_format/type").asText())
+                .isEqualTo("json_object");
+        assertThat(body.path("response_format").has("json_schema")).isFalse();
+        assertThat(body.at("/messages/0/content").asText())
+                .contains("\"conclusionSummary\"")
+                .contains("\u53ea\u8fd4\u56de\u4e00\u4e2a JSON \u5bf9\u8c61");
     }
 
     @Test

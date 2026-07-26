@@ -118,7 +118,7 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
         root.put("stream", false);
 
         ArrayNode messages = root.putArray("messages");
-        messages.addObject()
+        ObjectNode systemMessage = messages.addObject()
                 .put("role", "system")
                 .put("content", request.systemPrompt());
         messages.addObject()
@@ -127,12 +127,21 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
                         + "\n\n用户问题：\n"
                         + request.question());
 
-        ObjectNode responseFormat = root.putObject("response_format");
-        responseFormat.put("type", "json_schema");
-        ObjectNode jsonSchema = responseFormat.putObject("json_schema");
-        jsonSchema.put("name", "legal_answer");
-        jsonSchema.put("strict", true);
-        jsonSchema.set("schema", objectMapper.readTree(request.responseSchema()));
+        if (chat.getStructuredOutputMode()
+                == RagAiProperties.StructuredOutputMode.JSON_OBJECT) {
+            systemMessage.put("content",
+                    request.systemPrompt()
+                            + "\n\n\u53ea\u8fd4\u56de\u4e00\u4e2a JSON \u5bf9\u8c61\uff0c\u4e14\u5fc5\u987b\u7b26\u5408\u4ee5\u4e0b JSON Schema\uff1a\n"
+                            + request.responseSchema());
+            root.putObject("response_format").put("type", "json_object");
+        } else {
+            ObjectNode responseFormat = root.putObject("response_format");
+            responseFormat.put("type", "json_schema");
+            ObjectNode jsonSchema = responseFormat.putObject("json_schema");
+            jsonSchema.put("name", "legal_answer");
+            jsonSchema.put("strict", true);
+            jsonSchema.set("schema", objectMapper.readTree(request.responseSchema()));
+        }
         return objectMapper.writeValueAsString(root);
     }
 

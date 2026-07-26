@@ -7,6 +7,11 @@ import org.springframework.stereotype.Component;
 @ConfigurationProperties(prefix = "rag.ai")
 public class RagAiProperties {
 
+    public enum StructuredOutputMode {
+        JSON_SCHEMA,
+        JSON_OBJECT
+    }
+
     private Elasticsearch elasticsearch = new Elasticsearch();
     private ModelEndpoint embedding = new ModelEndpoint();
     private ModelEndpoint chat = new ModelEndpoint();
@@ -79,6 +84,8 @@ public class RagAiProperties {
         private String apiKey;
         private String model;
         private Integer dimension;
+        private StructuredOutputMode structuredOutputMode =
+                StructuredOutputMode.JSON_SCHEMA;
 
         public String getBaseUrl() {
             return baseUrl;
@@ -110,6 +117,15 @@ public class RagAiProperties {
 
         public void setDimension(Integer dimension) {
             this.dimension = dimension;
+        }
+
+        public StructuredOutputMode getStructuredOutputMode() {
+            return structuredOutputMode;
+        }
+
+        public void setStructuredOutputMode(
+                StructuredOutputMode structuredOutputMode) {
+            this.structuredOutputMode = structuredOutputMode;
         }
     }
 }

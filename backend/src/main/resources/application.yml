@@ -57,6 +57,7 @@ rag:
       base-url: ${RAG_AI_CHAT_BASE_URL:http://localhost:11434/v1}
       api-key: ${RAG_AI_CHAT_API_KEY:}
       model: ${RAG_AI_CHAT_MODEL:qwen2.5:7b}
+      structured-output-mode: ${RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE:JSON_SCHEMA}
 
 app:
   admin:

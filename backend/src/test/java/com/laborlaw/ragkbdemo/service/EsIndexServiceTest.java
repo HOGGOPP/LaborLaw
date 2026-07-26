@@ -97,6 +97,23 @@ class EsIndexServiceTest {
         assertThat(requests.get(requests.size() - 1).authorization()).isEqualTo("Bearer test-key");
     }
 
+
+    @Test
+    void sendsConfiguredEmbeddingDimension() throws Exception {
+        startServer(false);
+        RagAiProperties properties = properties(baseUrl(), 2560);
+        properties.getEmbedding().setBaseUrl(baseUrl() + "/v1");
+        properties.getEmbedding().setModel("embedding-3");
+        properties.getEmbedding().setDimension(2048);
+        EsIndexService service = new EsIndexService(properties, objectMapper, HttpClient.newHttpClient());
+
+        service.embedText("劳动合同");
+
+        JsonNode body = objectMapper.readTree(requests.get(requests.size() - 1).body());
+        assertThat(body.path("model").asText()).isEqualTo("embedding-3");
+        assertThat(body.path("dimensions").asInt()).isEqualTo(2048);
+    }
+
     @Test
     void indexDocumentWritesPayloadToEsDocumentEndpoint() throws Exception {
         startServer(false);

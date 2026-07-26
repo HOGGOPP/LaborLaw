@@ -46,4 +46,14 @@ class SafeConfigurationDefaultsTest {
                 .contains("accounts: ${ADMIN_ACCOUNTS:}")
                 .contains("token: ${ADMIN_API_TOKEN:}");
     }
+    @Test
+    void ragAiDefaultsStayProviderNeutral() throws IOException {
+        String main = Files.readString(MAIN_CONFIG, StandardCharsets.UTF_8);
+
+        assertThat(main)
+                .contains("base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://localhost:11434/v1}")
+                .contains("dimension: ${RAG_AI_EMBEDDING_DIMENSION:2560}")
+                .contains("base-url: ${RAG_AI_CHAT_BASE_URL:http://localhost:11434/v1}")
+                .contains("structured-output-mode: ${RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE:JSON_SCHEMA}");
+    }
 }
