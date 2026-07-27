@@ -32,6 +32,11 @@ The expected local runtime config is:
 .\scripts\start-local-mysql.ps1
 ```
 
+The launcher writes a BOM-free `my.ini`, waits for `.local/run/mysql-server.pid`,
+and records that actual listener/server PID rather than the transient Windows
+launcher PID. The shared stop workflow refuses to stop a process unless its
+executable, command line, project root, and start time still match the record.
+
 Do not assume that the root account has an empty password. Set `DB_USERNAME` and
 `DB_PASSWORD` for the local account you actually created.
 
@@ -64,16 +69,27 @@ Spring Boot runs the versioned migrations in
 ## Verify Migrations
 
 ```powershell
-mysql -u your_user -p -D legal_contract_assistant -e "SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank; SHOW TABLES;"
+$previousMySqlPassword = $env:MYSQL_PWD
+try {
+    $env:MYSQL_PWD = $env:DB_PASSWORD
+    & .\.local\mysql\mysql-8.4.10-winx64\bin\mysql.exe `
+      --protocol=TCP --host=127.0.0.1 --port=3306 `
+      --user=$env:DB_USERNAME --database=legal_contract_assistant `
+      --execute="SELECT installed_rank, version, description, success FROM flyway_schema_history ORDER BY installed_rank; SHOW TABLES;"
+} finally {
+    $env:MYSQL_PWD = $previousMySqlPassword
+}
 ```
 
-The history should contain successful V1, V2, and V3 rows.
+The history should contain successful V1–V7 rows. `MYSQL_PWD` keeps the password
+out of the process command line for this local diagnostic; do not print it or
+persist it in another file.
 
 ## Existing Non-Empty Databases
 
 `FLYWAY_BASELINE_ON_MIGRATE` defaults to `false`. Do not enable it merely to
 silence a migration error. Back up the database, compare every existing table
-and constraint with V1–V3, and prepare a schema-specific migration before
+and constraint with V1–V7, and prepare a schema-specific migration before
 adopting Flyway.
 
 `backend/db/init.sql` remains a design/reference script only. It contains
@@ -85,3 +101,7 @@ destructive statements and must not be executed against an existing database.
 - Put split text fragments into `kb_chunk_ref`; Elasticsearch holds searchable chunk content.
 - Keep source title, source URL, publication date, jurisdiction, and effective status for citation traceability.
 - Do not store personal sensitive data in the public knowledge base.
+The portable workflow runs migrations before local import. The importer is
+available only when `LOCAL_KNOWLEDGE_IMPORT_ENABLED=true`; it is not a
+production ingestion endpoint. Its current eight manifest sources use stable
+`local-json:*` identities, and V7 enforces their uniqueness.

@@ -70,6 +70,7 @@ function Start-LocalFrontend {
 
 Initialize-LocalRoot
 Import-LocalEnvironment -RejectPlaceholders
+Assert-ZhipuLocalContract
 $components = @(
     [pscustomobject]@{
         Name = 'mysql'

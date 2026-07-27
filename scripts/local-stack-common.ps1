@@ -29,6 +29,13 @@ function Ensure-LocalDirectory([string]$Path) {
     return $safePath
 }
 
+function Write-Utf8NoBomFile([string]$Path, [string]$Content) {
+    $safePath = Assert-UnderLocalRoot $Path
+    Ensure-LocalDirectory (Split-Path -Parent $safePath) | Out-Null
+    [IO.File]::WriteAllText(
+        $safePath, $Content, [Text.UTF8Encoding]::new($false))
+}
+
 function ConvertTo-PortablePath([string]$Path) {
     return ([IO.Path]::GetFullPath($Path) -replace '\\', '/')
 }
@@ -66,9 +73,40 @@ function Import-LocalEnvironment([switch]$RejectPlaceholders) {
             'RAG_AI_EMBEDDING_BASE_URL', 'RAG_AI_EMBEDDING_API_KEY',
             'RAG_AI_EMBEDDING_MODEL', 'RAG_AI_EMBEDDING_DIMENSION',
             'RAG_AI_CHAT_BASE_URL', 'RAG_AI_CHAT_API_KEY', 'RAG_AI_CHAT_MODEL',
+            'RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE',
             'LOCAL_KNOWLEDGE_DATA_DIR', 'VITE_API_BASE_URL',
             'VITE_ADMIN_API_TOKEN'
         )
+    }
+}
+
+function Assert-ZhipuLocalContract {
+    $expectedValues = [ordered]@{
+        RAG_AI_EMBEDDING_BASE_URL =
+            'https://open.bigmodel.cn/api/paas/v4'
+        RAG_AI_EMBEDDING_MODEL = 'embedding-3'
+        RAG_AI_EMBEDDING_DIMENSION = '2048'
+        RAG_AI_CHAT_BASE_URL =
+            'https://open.bigmodel.cn/api/paas/v4'
+        RAG_AI_CHAT_MODEL = 'glm-4.7'
+        RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE = 'JSON_OBJECT'
+    }
+    foreach ($entry in $expectedValues.GetEnumerator()) {
+        $actual = [Environment]::GetEnvironmentVariable(
+            $entry.Key, 'Process')
+        if ($actual -cne $entry.Value) {
+            throw "Local Zhipu contract mismatch: $($entry.Key)"
+        }
+    }
+    foreach ($keyName in @(
+        'RAG_AI_EMBEDDING_API_KEY',
+        'RAG_AI_CHAT_API_KEY'
+    )) {
+        $actualKey = [Environment]::GetEnvironmentVariable(
+            $keyName, 'Process')
+        if ($actualKey -cne $env:ZAI_API_KEY) {
+            throw "Local Zhipu contract mismatch: $keyName"
+        }
     }
 }
 
@@ -443,7 +481,39 @@ function Start-TrackedProcess(
     return $process
 }
 
+function Normalize-ProcessPathEnvironment {
+    $environment = [Environment]::GetEnvironmentVariables('Process')
+    $pathEntries = @(
+        $environment.GetEnumerator() |
+            Where-Object { [string]$_.Key -ieq 'path' }
+    )
+    if ($pathEntries.Count -eq 0) {
+        throw 'The process environment does not contain a Path variable.'
+    }
+    if ($pathEntries.Count -eq 1) { return }
+
+    $segments = New-Object Collections.Generic.List[string]
+    $seen = New-Object 'Collections.Generic.HashSet[string]' (
+        [StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $pathEntries) {
+        foreach ($segment in ([string]$entry.Value -split ';')) {
+            if (-not [string]::IsNullOrWhiteSpace($segment) -and
+                $seen.Add($segment)) {
+                $segments.Add($segment)
+            }
+        }
+    }
+    foreach ($entry in $pathEntries) {
+        [Environment]::SetEnvironmentVariable(
+            [string]$entry.Key, $null, 'Process')
+    }
+    [Environment]::SetEnvironmentVariable(
+        'Path', ($segments -join ';'), 'Process')
+}
+
+
 function Invoke-LocalStackStart([object[]]$Components) {
+    Normalize-ProcessPathEnvironment
     $newlyStarted = New-Object Collections.Generic.List[object]
     try {
         foreach ($component in $Components) {

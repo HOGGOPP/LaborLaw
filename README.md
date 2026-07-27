@@ -2,7 +2,7 @@
 
 本项目是一个基于大模型与 RAG 的劳动合同法律信息检索与咨询辅助系统。系统定位为学生实训项目和法律咨询原型，不替代律师、仲裁机构或法院意见。
 
-当前已完成后端知识库文档 CRUD 接口、配置型 RBAC、管理员审计日志，以及前端知识库文档的查询、新增、详情、编辑、删除和状态更新页面。后续可继续补充完整 RAG 入库链路、正式登录中心、依据引用和问答历史。
+当前已完成后端知识库文档 CRUD、配置型 RBAC、管理员审计日志、本地法规导入、RAG 检索与结构化问答，以及前端当前会话问答和历史页面。项目提供可复现的本地真实服务工作流；真实凭据仍只保存在 Git 忽略的 `.local/dev.env.ps1` 中。
 
 ## 项目结构
 
@@ -64,7 +64,7 @@ CREATE DATABASE legal_contract_assistant
   COLLATE utf8mb4_unicode_ci;
 ```
 
-后端启动时，Flyway 会按顺序自动执行 `backend/src/main/resources/db/migration` 下的 V1–V6 迁移。`backend/db/init.sql` 仅保留为完整设计参考，其中含有 `DROP TABLE`，不能作为应用运行期初始化脚本，也不要用于已有数据的环境。
+后端启动时，Flyway 会按顺序自动执行 `backend/src/main/resources/db/migration` 下的 V1–V7 迁移。`backend/db/init.sql` 仅保留为完整设计参考，其中含有 `DROP TABLE`，不能作为应用运行期初始化脚本，也不要用于已有数据的环境。
 
 ### 3. 配置后端环境变量
 
@@ -74,15 +74,16 @@ CREATE DATABASE legal_contract_assistant
 $env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_USERNAME="root"
 $env:DB_PASSWORD="your_password"
-$env:OPENAI_API_KEY="your_api_key"
-$env:OPENAI_BASE_URL="https://your-openai-compatible-endpoint"
-$env:OPENAI_EMBEDDING_MODEL="Qwen/Qwen3-Embedding-4B"
-# 旧版/本地直连 ES 才需要这一项。9200 只是 Elasticsearch 默认 HTTP 端口，不是本项目的 RAG 访问地址。
-# 如果你没有单独启动本地 ES，这一项可以不配。
-# $env:ELASTICSEARCH_URIS="http://localhost:9200"
-$env:RAG_AI_ELASTICSEARCH_URL="http://localhost:9200"
-$env:RAG_AI_ELASTICSEARCH_USERNAME=""
-$env:RAG_AI_ELASTICSEARCH_PASSWORD="your_es_password"
+$env:ZAI_API_KEY="your_zhipu_api_key"
+$env:RAG_AI_ELASTICSEARCH_URL="http://127.0.0.1:9200"
+$env:RAG_AI_EMBEDDING_BASE_URL="https://open.bigmodel.cn/api/paas/v4"
+$env:RAG_AI_EMBEDDING_API_KEY=$env:ZAI_API_KEY
+$env:RAG_AI_EMBEDDING_MODEL="embedding-3"
+$env:RAG_AI_EMBEDDING_DIMENSION="2048"
+$env:RAG_AI_CHAT_BASE_URL="https://open.bigmodel.cn/api/paas/v4"
+$env:RAG_AI_CHAT_API_KEY=$env:ZAI_API_KEY
+$env:RAG_AI_CHAT_MODEL="glm-4.7"
+$env:RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE="JSON_OBJECT"
 $env:ADMIN_ACCOUNTS="editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE;reader|replace-with-reader-token|KNOWLEDGE_READ"
 ```
 
@@ -288,15 +289,16 @@ registry.addMapping("/api/**")
 $env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_USERNAME="root"
 $env:DB_PASSWORD="your_password"
-$env:OPENAI_API_KEY="your_api_key"
-$env:OPENAI_BASE_URL="https://your-openai-compatible-endpoint"
-$env:OPENAI_EMBEDDING_MODEL="Qwen/Qwen3-Embedding-4B"
-# 旧版/本地直连 ES 才需要这一项。9200 只是 Elasticsearch 默认 HTTP 端口，不是本项目的 RAG 访问地址。
-# 如果你没有单独启动本地 ES，这一项可以不配。
-# $env:ELASTICSEARCH_URIS="http://localhost:9200"
-$env:RAG_AI_ELASTICSEARCH_URL="http://localhost:9200"
-$env:RAG_AI_ELASTICSEARCH_USERNAME=""
-$env:RAG_AI_ELASTICSEARCH_PASSWORD="your_es_password"
+$env:ZAI_API_KEY="your_zhipu_api_key"
+$env:RAG_AI_ELASTICSEARCH_URL="http://127.0.0.1:9200"
+$env:RAG_AI_EMBEDDING_BASE_URL="https://open.bigmodel.cn/api/paas/v4"
+$env:RAG_AI_EMBEDDING_API_KEY=$env:ZAI_API_KEY
+$env:RAG_AI_EMBEDDING_MODEL="embedding-3"
+$env:RAG_AI_EMBEDDING_DIMENSION="2048"
+$env:RAG_AI_CHAT_BASE_URL="https://open.bigmodel.cn/api/paas/v4"
+$env:RAG_AI_CHAT_API_KEY=$env:ZAI_API_KEY
+$env:RAG_AI_CHAT_MODEL="glm-4.7"
+$env:RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE="JSON_OBJECT"
 ```
 
 不要把真实密码、Token 或 API Key 写入 Git。
@@ -329,7 +331,7 @@ cd backend
 mvn spring-boot:run
 ```
 
-Flyway 会自动创建 `flyway_schema_history` 并执行 V1–V6。已有非空数据库不会自动建立基线；请先备份并逐项比对现有结构，确认后再制定专用迁移方案，不要直接设置 `FLYWAY_BASELINE_ON_MIGRATE=true`。
+Flyway 会自动创建 `flyway_schema_history` 并执行 V1–V7。已有非空数据库不会自动建立基线；请先备份并逐项比对现有结构，确认后再制定专用迁移方案，不要直接设置 `FLYWAY_BASELINE_ON_MIGRATE=true`。
 
 更多说明见：
 
@@ -412,9 +414,9 @@ npm.cmd --version
 
 检查网络连接或 Maven 镜像源。首次构建会下载 Spring Boot、Spring AI、MyBatis-Plus、Elasticsearch 等依赖，耗时可能较长。
 
-### 未配置 OpenAI API Key
+### 未配置 Zhipu API Key
 
-当前配置不再提供占位 API Key。调用大模型或 Embedding 接口前，必须通过环境变量配置真实 `OPENAI_API_KEY`。
+调用真实问答或导入前，必须在 `.local/dev.env.ps1` 中替换 `ZAI_API_KEY` 占位值。不要把真实 API Key 写入其他文件、命令行、日志或 Git。
 
 ### 未配置 MySQL 或 Elasticsearch
 
@@ -432,3 +434,26 @@ Stable QA routes:
 - `GET /api/admin/qa/records` and `GET /api/admin/qa/citations` (administrator-only; send `X-Admin-Token`)
 
 QA tuning uses `RAG_QA_TOP_K`, `RAG_QA_MIN_SCORE`, `RAG_QA_MAX_QUOTE_CHARS`, `RAG_QA_MAX_CONTEXT_CHARS`, `RAG_QA_SESSION_DAYS`, `RAG_QA_SEQUENCE_RETRIES`, and `RAG_QA_STALE_AFTER`. See `docs/qa-ask-api.md` for the request contract, idempotent retry rules, and verification limits.
+
+## Portable local real-service workflow
+
+From the repository root, run these commands in order:
+
+```powershell
+.\scripts\setup-local-deps.ps1
+notepad .local/dev.env.ps1
+.\scripts\start-local-stack.ps1
+.\scripts\import-local-knowledge.ps1
+.\scripts\verify-local-stack.ps1
+.\scripts\stop-local-stack.ps1
+```
+
+If `.local/` does not exist yet, `setup-local-deps.ps1` creates it and copies the environment template without overwriting an existing local file. Interrupted official downloads remain as one project-local `.partial` file and the next setup run resumes them before archive verification. Fill `DB_PASSWORD`, `ADMIN_API_TOKEN`, and `ZAI_API_KEY` only in `.local/dev.env.ps1`. The pinned portable services are MySQL 8.4.10 and Elasticsearch 8.19.0. Setup checks MySQL against the project-pinned reviewed SHA-256 (the download endpoint does not publish one) and Elasticsearch against its official SHA-512 before extraction.
+
+The single-node local Elasticsearch config keeps disk protection with absolute allocation watermarks: `low: 2gb`, `high: 1gb`, and `flood_stage: 512mb`. Keep more than 2 GB free on the volume holding `.local/elasticsearch-data`; otherwise new shards may remain unassigned. Project shutdown verifies recorded executable, command line, project root, and start time before stopping anything. MySQL records the actual server PID from `.local/run/mysql-server.pid`, not its transient Windows launcher.
+
+The Zhipu provider contract is `glm-4.7` for chat, `embedding-3` for embeddings, and `JSON_OBJECT` for structured output. The configured embedding request, Elasticsearch `content_vector` mapping, import path, and retrieval path must all remain at 2048 dimensions.
+
+The import endpoint is local-only: it exists only when `LOCAL_KNOWLEDGE_IMPORT_ENABLED=true`, requires `X-Admin-Token`, reads the configured local dataset directory, and imports the eight manifest sources with stable `local-json:*` identities. Do not enable this gate as a general production upload interface.
+
+`verify-local-stack.ps1` performs a credentialed loopback E2E check of health, AI dependencies, Flyway V1–V7, the formal vector mapping, idempotent import, public knowledge, one real question, current-session history, and token isolation. This local E2E is **not production validation**: it does not validate production credentials, deployment topology, network policy, monitoring, backup/restore, load, or legal-content governance.

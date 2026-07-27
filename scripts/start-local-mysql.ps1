@@ -39,6 +39,23 @@ function Wait-MySqlReady(
     throw "Timed out waiting for MySQL SQL readiness as $UserName."
 }
 
+function Wait-MySqlServerPid([string]$Path, [int]$TimeoutSeconds) {
+    $safePath = Assert-UnderLocalRoot $Path
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    do {
+        if (Test-Path -LiteralPath $safePath -PathType Leaf) {
+            $value = (Get-Content -Raw -LiteralPath $safePath).Trim()
+            $serverPid = 0
+            if ([int]::TryParse($value, [ref]$serverPid) -and
+                $serverPid -gt 0) {
+                return $serverPid
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    throw "Timed out waiting for MySQL server PID file: $safePath"
+}
+
 function Wait-MySqlAdministrativeReady(
     [string]$ClientPath,
     [string]$ConfiguredPassword,
@@ -64,6 +81,7 @@ function Wait-MySqlAdministrativeReady(
 }
 Initialize-LocalRoot
 Import-LocalEnvironment
+Normalize-ProcessPathEnvironment
 Assert-RequiredEnvironment -RejectPlaceholders -Names @('DB_USERNAME', 'DB_PASSWORD')
 Assert-AsciiMySqlPassword -Password $env:DB_PASSWORD | Out-Null
 if ($env:DB_USERNAME -ne 'laborlaw_app') {
@@ -90,7 +108,7 @@ $basedirValue = ConvertTo-PortablePath $mysqlHome
 $datadirValue = ConvertTo-PortablePath $dataDirectory
 $errorLogValue = ConvertTo-PortablePath $errorLog
 $serverPidValue = ConvertTo-PortablePath $serverPidPath
-@"
+$mysqlConfiguration = @"
 [mysqld]
 basedir=$basedirValue
 datadir=$datadirValue
@@ -100,7 +118,8 @@ bind-address=127.0.0.1
 port=3306
 character-set-server=utf8mb4
 collation-server=utf8mb4_unicode_ci
-"@ | Set-Content -LiteralPath $mysqlIni -Encoding UTF8
+"@
+Write-Utf8NoBomFile -Path $mysqlIni -Content $mysqlConfiguration
 
 $hasSystemTables = Test-Path -LiteralPath (Join-Path $dataDirectory 'mysql')
 $newDataDirectory = -not $hasSystemTables
@@ -136,14 +155,41 @@ if ($startupMode -eq 'VerifyReady') {
 
 if ($startupMode -like 'Start*') {
     Assert-PortAvailable -HostName '127.0.0.1' -Port 3306 -Component 'MySQL'
+    if (Test-Path -LiteralPath $serverPidPath) {
+        Remove-Item -LiteralPath $serverPidPath -Force
+    }
     $standardOutput = Assert-UnderLocalRoot(
         (Join-Path $logDirectory 'mysqld.out.log'))
     $standardError = Assert-UnderLocalRoot(
         (Join-Path $logDirectory 'mysqld.err.log'))
-    Start-TrackedProcess -Name 'mysql' -FilePath $mysqld -ArgumentList @(
+    $launcher = Start-Process -FilePath $mysqld -ArgumentList @(
         "--defaults-file=$(Quote-CommandArgument $mysqlIni)") `
-        -WorkingDirectory $mysqlDirectory -StandardOutputPath $standardOutput `
-        -StandardErrorPath $standardError | Out-Null
+        -WorkingDirectory $mysqlDirectory -RedirectStandardOutput $standardOutput `
+        -RedirectStandardError $standardError -WindowStyle Hidden -PassThru
+    $serverPid = 0
+    try {
+        $serverPid = Wait-MySqlServerPid -Path $serverPidPath -TimeoutSeconds 30
+        Write-PidRecord -Name 'mysql' -ProcessId $serverPid `
+            -ExpectedExecutable $mysqld `
+            -RequiredCommandLineTokens @("--defaults-file=$mysqlIni") | Out-Null
+    } catch {
+        $startupError = $_
+        foreach ($candidate in @($serverPid, $launcher.Id) |
+                Where-Object { $_ -gt 0 } | Select-Object -Unique) {
+            try {
+                $identity = Get-ProcessIdentity -ProcessId $candidate
+                if ($identity) {
+                    Assert-ComponentProcessIdentity -Identity $identity `
+                        -ExpectedExecutable $mysqld `
+                        -RequiredCommandLineTokens @("--defaults-file=$mysqlIni") `
+                        -Component 'MySQL startup cleanup' | Out-Null
+                    Stop-Process -Id $candidate -ErrorAction Stop
+                }
+            } catch {
+            }
+        }
+        throw $startupError
+    }
 }
 Wait-TcpPort -HostName '127.0.0.1' -Port 3306 -TimeoutSeconds 60
 if ($startupMode -eq 'StartAndVerify') {

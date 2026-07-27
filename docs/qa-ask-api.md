@@ -54,6 +54,13 @@ The disclaimer is fixed: `本回答仅供参考，不构成正式法律意见。
 The server creates a session token only with a new session and returns that issued secret once in the public response. It stores only a hash. Later responses do not repeat it: use the original `sessionId` plus `X-QA-Session-Token`.
 
 For an existing session, retry the same `clientRequestId` to retrieve the already created question/answer state. A `GENERATING` duplicate returns HTTP 202 and does not start another provider call. A terminal duplicate returns its stored terminal state. Do not retry a new-session request without the returned session id: that would create another session rather than identify an idempotent operation.
+## Current session history
+
+`GET /api/qa/sessions/{sessionId}/answers` returns only the current session's
+answers. Send the issued secret in `X-QA-Session-Token`; a missing token returns
+401 and an invalid, expired, inactive, or different valid-shaped token returns
+403. The token is not a global account credential and must not appear in URLs,
+logs, or persisted verification artifacts.
 
 ## States and HTTP status
 
@@ -82,7 +89,12 @@ A missing configuration returns 503; missing credentials return 401; insufficien
 ## QA environment variables
 
 The stable QA tuning variables are `RAG_QA_TOP_K`, `RAG_QA_MIN_SCORE`, `RAG_QA_MAX_QUOTE_CHARS`, `RAG_QA_MAX_CONTEXT_CHARS`, `RAG_QA_SESSION_DAYS`, `RAG_QA_SEQUENCE_RETRIES`, and `RAG_QA_STALE_AFTER`. Defaults and allowed bounds are enforced by the backend configuration.
+For the credentialed local workflow, Zhipu uses
+`https://open.bigmodel.cn/api/paas/v4`, chat model `glm-4.7`, embedding model
+`embedding-3`, and structured-output mode `JSON_OBJECT`. The embedding request,
+formal Elasticsearch `content_vector` mapping, imported vectors, and
+query-time validation must all use 2048 dimensions.
 
 ## Verification boundary
 
-The automated QA tests use mocks and fixtures to verify request handling, safe error boundaries, persistence mappings, and response contracts. Their success is **not** validation of a real MySQL database, Elasticsearch formal index, embedding provider, or chat provider. Those integrations still require a separately configured, credentialed environment and an end-to-end operational check.
+The automated QA tests use mocks and fixtures to verify request handling, safe error boundaries, persistence mappings, and response contracts. Their success is **not** validation of a real MySQL database, Elasticsearch formal index, embedding provider, or chat provider. Run `.\scripts\verify-local-stack.ps1` after the credentialed local stack and import are ready. This loopback E2E is **not production validation** of production credentials, topology, security policy, capacity, monitoring, backups, or legal-content governance.

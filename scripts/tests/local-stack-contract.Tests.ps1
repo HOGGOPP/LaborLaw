@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 function Read-ProjectFile([string]$RelativePath) {
-    return Get-Content -Raw -LiteralPath (Join-Path $projectRoot $RelativePath)
+    return Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $projectRoot $RelativePath)
 }
 
 function Assert-Contains(
@@ -93,6 +93,7 @@ $required = @(
     'scripts/start-local-elasticsearch.ps1',
     'scripts/start-local-stack.ps1',
     'scripts/import-local-knowledge.ps1',
+    'scripts/verify-local-stack.ps1',
     'scripts/stop-local-stack.ps1'
 )
 foreach ($path in $required) {
@@ -141,6 +142,10 @@ Assert-Contains $common '\.AddSeconds\(\$TimeoutSeconds\)' `
     'Readiness waits must use a caller-supplied deadline.'
 Assert-Contains $common 'WindowStyle Hidden' `
     'Tracked processes must start hidden.'
+Assert-Contains $common 'function\s+Normalize-ProcessPathEnvironment' `
+    'Tracked process startup must normalize duplicate Path/PATH keys.'
+Assert-Contains $common 'Invoke-LocalStackStart[\s\S]*Normalize-ProcessPathEnvironment' `
+    'Local stack startup must normalize the inherited path before components start.'
 foreach ($field in @('Pid', 'ExecutablePath', 'CommandLine', 'ProjectRoot', 'StartedAtUtc')) {
     Assert-Contains $common $field "PID metadata must include $field."
 }
@@ -158,7 +163,98 @@ if ($common -match '(?i)\[int\]\$Pid\b') {
     throw 'PowerShell helpers must not shadow the read-only automatic $PID variable.'
 }
 
+Assert-Contains $common 'function\s+Write-Utf8NoBomFile' `
+    'The common script must provide a BOM-free UTF-8 writer.'
+
 . (Join-Path $projectRoot 'scripts/local-stack-common.ps1')
+
+Normalize-ProcessPathEnvironment
+$normalizedPathKeys = @(
+    [Environment]::GetEnvironmentVariables('Process').Keys |
+        Where-Object { [string]$_ -ieq 'path' }
+)
+if ($normalizedPathKeys.Count -ne 1) {
+    throw 'Path/PATH normalization did not produce exactly one process key.'
+}
+$nonAsciiDirectory = Ensure-LocalDirectory(
+    (Join-Path $script:LocalRoot 'tests/非ASCII路径'))
+$nonAsciiOptionPath = Join-Path $nonAsciiDirectory 'my.ini'
+try {
+    Write-Utf8NoBomFile -Path $nonAsciiOptionPath `
+        -Content "[mysqld]`ndatadir=C:/测试数据"
+    $writtenBytes = [IO.File]::ReadAllBytes($nonAsciiOptionPath)
+    if ($writtenBytes.Length -ge 3 -and
+        $writtenBytes[0] -eq 0xEF -and $writtenBytes[1] -eq 0xBB -and
+        $writtenBytes[2] -eq 0xBF) {
+        throw 'BOM-free UTF-8 writer emitted a BOM.'
+    }
+    if ([IO.File]::ReadAllText($nonAsciiOptionPath) -notmatch '测试数据') {
+        throw 'BOM-free UTF-8 writer corrupted non-ASCII content.'
+    }
+} finally {
+    if (Test-Path -LiteralPath $nonAsciiOptionPath) {
+        Remove-Item -LiteralPath $nonAsciiOptionPath -Force
+    }
+    if (Test-Path -LiteralPath $nonAsciiDirectory) {
+        Remove-Item -LiteralPath $nonAsciiDirectory -Force
+    }
+}
+
+$zhipuEnvironmentNames = @(
+    'ZAI_API_KEY',
+    'RAG_AI_EMBEDDING_BASE_URL',
+    'RAG_AI_EMBEDDING_API_KEY',
+    'RAG_AI_EMBEDDING_MODEL',
+    'RAG_AI_EMBEDDING_DIMENSION',
+    'RAG_AI_CHAT_BASE_URL',
+    'RAG_AI_CHAT_API_KEY',
+    'RAG_AI_CHAT_MODEL',
+    'RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE'
+)
+$originalZhipuEnvironment = @{}
+foreach ($name in $zhipuEnvironmentNames) {
+    $originalZhipuEnvironment[$name] =
+        [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+try {
+    [Environment]::SetEnvironmentVariable(
+        'ZAI_API_KEY', 'configured-zhipu-key', 'Process')
+    foreach ($name in @(
+        'RAG_AI_EMBEDDING_BASE_URL',
+        'RAG_AI_CHAT_BASE_URL'
+    )) {
+        [Environment]::SetEnvironmentVariable(
+            $name, 'https://open.bigmodel.cn/api/paas/v4', 'Process')
+    }
+    foreach ($name in @(
+        'RAG_AI_EMBEDDING_API_KEY',
+        'RAG_AI_CHAT_API_KEY'
+    )) {
+        [Environment]::SetEnvironmentVariable(
+            $name, 'configured-zhipu-key', 'Process')
+    }
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_EMBEDDING_MODEL', 'embedding-3', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_EMBEDDING_DIMENSION', '2048', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_CHAT_MODEL', 'glm-4.7', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE', 'JSON_OBJECT', 'Process')
+
+    Assert-ZhipuLocalContract
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_CHAT_MODEL', 'unexpected-model', 'Process')
+    Assert-ThrowsLike -Action {
+        Assert-ZhipuLocalContract
+    } -ExpectedMessage 'Local Zhipu contract mismatch: RAG_AI_CHAT_MODEL' `
+        -FailureMessage 'Local stack accepted the wrong Zhipu chat model.'
+} finally {
+    foreach ($name in $zhipuEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable(
+            $name, $originalZhipuEnvironment[$name], 'Process')
+    }
+}
 
 if (-not (Test-HttpStatusAccepted -ActualStatusCode 200 -ExpectedStatusCode 200)) {
     throw 'HTTP 200 was rejected by exact frontend readiness policy.'
@@ -519,6 +615,40 @@ Assert-Contains $setup 'if\s*\(-not\s*\(Test-Path[^\r\n]+dev\.env\.ps1' `
     'Setup must never overwrite an existing .local/dev.env.ps1.'
 Assert-Contains $setup 'upstream checksum is not published' `
     'MySQL checksum output must not claim vendor verification.'
+Assert-Contains $setup '3b950db31c33fb59252568c012bd9ee5fac50811e778ca7c8f1a0dc91686cd6f' `
+    'Dependency setup must pin the reviewed MySQL 8.4.10 archive digest.'
+Assert-Contains $setup '\$mysqlSha256\s+-ne\s+\$expectedMysqlSha256' `
+    'Dependency setup must reject a MySQL archive digest mismatch.'
+Assert-Ordered $setup @(
+    '$mysqlSha256 =',
+    '$mysqlSha256 -ne $expectedMysqlSha256',
+    'Install-VerifiedArchive -ArchivePath $mysqlDownload'
+) 'MySQL digest verification must complete before archive installation.'
+Assert-Contains $setup "Get-Command\s+'curl\.exe'" `
+    'Dependency setup must require the resumable system curl downloader.'
+foreach ($downloadFlag in @(
+    '--continue-at',
+    '--retry',
+    '--retry-all-errors',
+    '--output'
+)) {
+    Assert-Contains $setup ([regex]::Escape("'$downloadFlag'")) `
+        "Dependency setup resumable download is missing $downloadFlag."
+}
+Assert-Contains $setup '\$safeDestination\.partial' `
+    'Dependency setup must reuse one deterministic partial archive.'
+Assert-Contains $setup '\$LASTEXITCODE\s+-ne\s+0' `
+    'Dependency setup must reject an unsuccessful curl transfer.'
+Assert-Ordered $setup @(
+    '--continue-at',
+    'Move-Item -LiteralPath $partial -Destination $safeDestination'
+) 'Dependency setup must finish a resumable transfer before finalizing it.'
+if ($setup -match 'Invoke-WebRequest') {
+    throw 'Dependency setup must not use the non-resumable Invoke-WebRequest path.'
+}
+if ($setup -match '\.partial-\$\(\[Guid\]') {
+    throw 'Dependency setup must not abandon interrupted downloads under random names.'
+}
 
 $mysql = Read-ProjectFile 'scripts/start-local-mysql.ps1'
 foreach ($literal in @(
@@ -543,6 +673,18 @@ Assert-Contains $mysql 'Test-Path[^\r\n]+mysql["'']?\)' `
 Assert-Contains $mysql '(?s)configuredMarker\s*=\s*Assert-UnderLocalRoot\(\s*\(Join-Path\s+\$dataDirectory\s+[''"]\.project-account-configured[''"]\)\)' `
     'MySQL provisioning marker must live inside the MySQL data lifecycle.'
 
+Assert-Contains $mysql 'Write-Utf8NoBomFile[^\r\n]+\$mysqlIni' `
+    'MySQL my.ini must use the shared BOM-free UTF-8 writer.'
+
+Assert-Contains $mysql 'function\s+Wait-MySqlServerPid' `
+    'MySQL startup must wait for the server PID file.'
+Assert-Contains $mysql '(?s)Write-PidRecord\s+-Name\s+[''"" ]*mysql[''"" ]*\s+-ProcessId\s+\$serverPid.+-ExpectedExecutable\s+\$mysqld.+-RequiredCommandLineTokens' `
+    'MySQL tracking must record the verified server PID, executable, and command line.'
+if ($mysql -match '(?s)Start-TrackedProcess\s+-Name\s+[''"" ]*mysql[''"" ]*') {
+    throw 'MySQL startup must not record the transient launcher PID.'
+}
+
+
 $elasticsearch = Read-ProjectFile 'scripts/start-local-elasticsearch.ps1'
 Assert-Contains $elasticsearch '\$elasticsearchJdk\s*=\s*Join-Path\s+\$elasticsearchHome\s+[''"]jdk[''"]' `
     'Elasticsearch bundled JDK path is not derived from the pinned install.'
@@ -552,6 +694,23 @@ Assert-Contains $elasticsearch '(?s)Invoke-WithElasticsearchEnvironment.+-JavaHo
     'Elasticsearch launch does not pin ES_JAVA_HOME to the bundled JDK.'
 Assert-Contains $elasticsearch '(?s)Write-PidRecord.+-ExpectedExecutable\s+\$elasticsearchJava' `
     'Elasticsearch PID identity is not aligned with the bundled JDK launch.'
+Assert-Contains $elasticsearch '\$elasticsearchLib\s*=\s*Join-Path\s+\$elasticsearchHome\s+[''"" ]*lib' `
+    'Elasticsearch server identity must derive its lib token from the pinned install.'
+Assert-Contains $elasticsearch 'org\.elasticsearch\.server/org\.elasticsearch\.bootstrap\.Elasticsearch' `
+    'Elasticsearch PID identity must target the server module rather than the launcher.'
+if ($elasticsearch -match 'org\.elasticsearch\.launcher\.CliToolLauncher') {
+    throw 'Elasticsearch PID identity must not require launcher-only tokens.'
+}
+Assert-Contains $elasticsearch '(?s)catch\s*\{.+\$serverPid.+Assert-ComponentProcessIdentity.+Stop-Process' `
+    'Elasticsearch failed-start cleanup must verify and stop the server PID.'
+Assert-Contains $elasticsearch '\$launcher\.Kill\(\)' `
+    'Elasticsearch failed-start cleanup must use the captured launcher handle.'
+Assert-Contains $elasticsearch 'cleanupErrors' `
+    'Elasticsearch failed-start cleanup must surface cleanup failures.'
+if ($elasticsearch -match 'Stop-Process\s+-Id\s+\$launcher\.Id') {
+    throw 'Elasticsearch cleanup must not stop an unverified launcher PID.'
+}
+
 foreach ($line in @(
     'cluster.name: laborlaw-local',
     'node.name: laborlaw-local-1',
@@ -559,6 +718,9 @@ foreach ($line in @(
     'http.port: 9200',
     'discovery.type: single-node',
     'xpack.security.enabled: false',
+    'cluster.routing.allocation.disk.watermark.low: 2gb',
+    'cluster.routing.allocation.disk.watermark.high: 1gb',
+    'cluster.routing.allocation.disk.watermark.flood_stage: 512mb',
     'path.data:',
     'path.logs:',
     '/_cluster/health?wait_for_status=yellow',
@@ -569,9 +731,6 @@ foreach ($line in @(
     }
 }
 
-if ($elasticsearch -match '(?i)Stop-Process[^\r\n]+\$serverPid') {
-    throw 'Elasticsearch startup must not stop an unverified PID-file process.'
-}
 
 $script:rollbackState = @{
     mysql = $true
@@ -661,6 +820,8 @@ if ($verifiedStopOffsets.Count -ne 4) {
 $startStack = Read-ProjectFile 'scripts/start-local-stack.ps1'
 Assert-Contains $startStack 'Import-LocalEnvironment\s+-RejectPlaceholders' `
     'Full-stack start must reject placeholder environment values before launch.'
+Assert-Contains $startStack 'Assert-ZhipuLocalContract' `
+    'Full-stack start must enforce the exact local Zhipu contract before launch.'
 Assert-Ordered $startStack @(
     'start-local-mysql.ps1',
     'start-local-elasticsearch.ps1',
@@ -806,6 +967,102 @@ Assert-Contains $import 'http://127\.0\.0\.1:8080/api/admin/local/knowledge/impo
 Assert-Contains $import "'X-Admin-Token'\s*=\s*\`$env:ADMIN_API_TOKEN" `
     'Knowledge import must use the configured admin token header.'
 
+$verify = Read-ProjectFile 'scripts/verify-local-stack.ps1'
+Assert-Contains $verify 'Import-LocalEnvironment\s+-RejectPlaceholders' `
+    'Real verification must reject placeholder environment values.'
+Assert-Contains $verify 'Assert-ZhipuLocalContract' `
+    'Real verification must enforce the exact local Zhipu contract.'
+Assert-Contains $verify 'http://127\.0\.0\.1:8080/api/health' `
+    'Real verification must check backend health.'
+Assert-Contains $verify 'http://127\.0\.0\.1:8080/api/ai/ping' `
+    'Real verification must check the AI dependencies.'
+foreach ($dependency in @('elasticsearch', 'embedding', 'chat')) {
+    Assert-Contains $verify ([regex]::Escape("'$dependency'")) `
+        "Real verification must check the $dependency dependency."
+}
+foreach ($version in 1..7) {
+    Assert-Contains $verify ([regex]::Escape("'$version'")) `
+        "Real verification must require successful Flyway V$version."
+}
+Assert-Contains $verify 'flyway_schema_history' `
+    'Real verification must query Flyway history.'
+Assert-Contains $verify 'content_vector' `
+    'Real verification must inspect the formal vector mapping.'
+Assert-Contains $verify '\.dims' `
+    'Real verification must inspect the content_vector dimension.'
+Assert-Contains $verify '\b2048\b' `
+    'Real verification must enforce the 2048-dimension invariant.'
+Assert-Contains $verify 'http://127\.0\.0\.1:8080/api/admin/local/knowledge/import' `
+    'Real verification must rerun the local knowledge import.'
+foreach ($marker in @(
+    'function Get-LocalImportState',
+    '$localImportStateBefore',
+    '$firstReimport',
+    '$localImportStateAfterFirst',
+    '$secondReimport',
+    '$localImportStateAfterSecond',
+    '$firstImportSignature',
+    '$secondImportSignature',
+    'current_version_id',
+    'chunks_indexed',
+    "'ACTIVE'"
+)) {
+    if ($verify.IndexOf($marker, [StringComparison]::Ordinal) -lt 0) {
+        throw "Real verification is missing idempotency evidence: $marker"
+    }
+}
+Assert-Contains $verify 'local-json:' `
+    'Real verification must query stable local-json source identities.'
+foreach ($sqlAlias in @('job_version.id', 'chunk_version.id')) {
+    if ($verify.IndexOf($sqlAlias, [StringComparison]::Ordinal) -lt 0) {
+        throw "Real verification import-state SQL is missing alias: $sqlAlias"
+    }
+}
+if ($verify -match '\b(?:job_v|chunk_v)\.') {
+    throw 'Real verification import-state SQL contains an undefined alias.'
+}
+foreach ($sourceKey in @(
+    'labor-contract-law',
+    'labor-law',
+    'labor-dispute-arbitration',
+    'labor-contract-regulation',
+    'work-injury-insurance',
+    'social-insurance-law',
+    'labor-dispute-interpretation-1',
+    'labor-dispute-interpretation-2'
+)) {
+    Assert-Contains $verify ([regex]::Escape("'$sourceKey'")) `
+        "Real verification must require local source: $sourceKey."
+}
+Assert-Contains $verify 'http://127\.0\.0\.1:8080/api/knowledge/documents' `
+    'Real verification must require non-empty public knowledge.'
+Assert-Contains $verify '\$question\s*=' `
+    'Real verification must define the agreed real labor-law question.'
+Assert-Contains $verify 'clientRequestId' `
+    'Real verification must preserve one idempotency key.'
+Assert-Contains $verify '\.AddMinutes\(' `
+    'QA polling must have a bounded deadline.'
+Assert-Contains $verify "'GENERATING'" `
+    'Real verification must poll a generating answer.'
+foreach ($terminalStatus in @('COMPLETED', 'INSUFFICIENT')) {
+    Assert-Contains $verify ([regex]::Escape("'$terminalStatus'")) `
+        "Real verification must accept terminal status $terminalStatus."
+}
+Assert-Contains $verify '\.citations' `
+    'A completed answer must be checked for citations.'
+Assert-Contains $verify '/api/qa/sessions/' `
+    'Real verification must query current-session history.'
+Assert-Contains $verify "'X-QA-Session-Token'" `
+    'Real verification must send the in-memory session token in a header.'
+Assert-Contains $verify '\b403\b' `
+    'Real verification must require 403 for a different session token.'
+if ($verify -match '(?i)(Set-Content|Add-Content|Out-File|Export-Clixml)') {
+    throw 'Real verification must not persist the issued QA session token.'
+}
+if ($verify -match '(?i)Write-(?:Output|Host)[^\r\n]*(?:sessionToken|session-token)') {
+    throw 'Real verification must not output the issued QA session token.'
+}
+
 $stop = Read-ProjectFile 'scripts/stop-local-stack.ps1'
 Assert-Ordered $stop @(
     "'frontend'",
@@ -841,5 +1098,80 @@ foreach ($assignment in $zaiAssignments) {
 if ($allScripts -match '(?i)(gho_[A-Za-z0-9]+|sk-[A-Za-z0-9]{8,})') {
     throw 'A credential-like token was committed in a local-stack script.'
 }
+
+$readme = Read-ProjectFile 'README.md'
+foreach ($command in @(
+    'notepad .local/dev.env.ps1',
+    '.\scripts\setup-local-deps.ps1',
+    '.\scripts\start-local-stack.ps1',
+    '.\scripts\import-local-knowledge.ps1',
+    '.\scripts\verify-local-stack.ps1',
+    '.\scripts\stop-local-stack.ps1'
+)) {
+    if ($readme.IndexOf($command, [StringComparison]::Ordinal) -lt 0) {
+        throw "README is missing the local workflow command: $command"
+    }
+}
+Assert-Ordered $readme @(
+    '.\scripts\setup-local-deps.ps1',
+    'notepad .local/dev.env.ps1',
+    '.\scripts\start-local-stack.ps1',
+    '.\scripts\import-local-knowledge.ps1',
+    '.\scripts\verify-local-stack.ps1',
+    '.\scripts\stop-local-stack.ps1'
+) 'README local workflow commands must be executable in clean-clone order.'
+foreach ($term in @(
+    'glm-4.7',
+    'embedding-3',
+    'JSON_OBJECT',
+    '2048',
+    'local-only',
+    'not production validation'
+)) {
+    if ($readme.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        throw "README is missing required local-E2E documentation: $term"
+    }
+}
+if ($readme -match 'V1.(?:V)?(?:3|6)') {
+    throw 'README contains a stale Flyway V1-V3 or V1-V6 range.'
+}
+Assert-Contains $readme 'V1.(?:V)?7' `
+    'README must describe the current V1-V7 migration range.'
+
+Assert-Contains $readme '2gb.+1gb.+512mb' `
+    'README must document the local Elasticsearch absolute disk watermarks.'
+
+$mysqlSetup = Read-ProjectFile 'docs/mysql-setup.md'
+Assert-Contains $mysqlSetup 'V1.(?:V)?7' `
+    'MySQL setup must describe the current V1-V7 migration range.'
+if ($mysqlSetup -match 'V1.(?:V)?(?:3|6)') {
+    throw 'MySQL setup contains a stale Flyway V1-V3 or V1-V6 range.'
+}
+Assert-Contains $mysqlSetup 'MYSQL_PWD' `
+    'MySQL verification docs must avoid placing the password on the command line.'
+
+Assert-Contains $mysqlSetup 'mysql-server\.pid' `
+    'MySQL setup must document actual server-PID tracking.'
+
+$qaApi = Read-ProjectFile 'docs/qa-ask-api.md'
+foreach ($term in @(
+    'glm-4.7',
+    'embedding-3',
+    'JSON_OBJECT',
+    '2048',
+    'current session',
+    'X-QA-Session-Token',
+    'not production validation'
+)) {
+    if ($qaApi.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        throw "QA API docs are missing required operational detail: $term"
+    }
+}
+
+$frontendEnvironment = Read-ProjectFile 'frontend/.env.example'
+Assert-Contains $frontendEnvironment '(?m)^VITE_API_BASE_URL=http://127\.0\.0\.1:8080$' `
+    'Frontend environment example must target the fixed loopback backend.'
+Assert-Contains $frontendEnvironment '(?m)^VITE_ADMIN_API_TOKEN=replace-with-local-admin-token$' `
+    'Frontend environment example must retain a non-secret admin-token placeholder.'
 
 Write-Output 'Local stack contract checks passed.'

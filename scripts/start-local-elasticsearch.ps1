@@ -23,6 +23,7 @@ $elasticsearchHome = Assert-UnderLocalRoot(
 $elasticsearchBat = Join-Path $elasticsearchHome 'bin/elasticsearch.bat'
 $elasticsearchJdk = Join-Path $elasticsearchHome 'jdk'
 $elasticsearchJava = Join-Path $elasticsearchJdk 'bin/java.exe'
+$elasticsearchLib = Join-Path $elasticsearchHome 'lib'
 foreach ($executable in @($elasticsearchBat, $elasticsearchJava)) {
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
         throw "Elasticsearch executable not found: $executable"
@@ -50,6 +51,9 @@ network.host: 127.0.0.1
 http.port: 9200
 discovery.type: single-node
 xpack.security.enabled: false
+cluster.routing.allocation.disk.watermark.low: 2gb
+cluster.routing.allocation.disk.watermark.high: 1gb
+cluster.routing.allocation.disk.watermark.flood_stage: 512mb
 path.data: $dataPathValue
 path.logs: $logPathValue
 "@ | Set-Content -LiteralPath $configurationPath -Encoding UTF8
@@ -77,19 +81,50 @@ $launcher = Invoke-WithElasticsearchEnvironment `
             -WorkingDirectory $elasticsearchHome -RedirectStandardOutput $standardOutput `
             -RedirectStandardError $standardError -WindowStyle Hidden -PassThru
     }
+$identityTokens = @(
+    $elasticsearchLib,
+    'org.elasticsearch.server/org.elasticsearch.bootstrap.Elasticsearch'
+)
 try {
     $serverPid = Wait-PidFile -Path $serverPidPath -TimeoutSeconds 30
-    $identityTokens = @(
-        "-Des.path.home=$elasticsearchHome",
-        "-Des.path.conf=$configurationDirectory",
-        'org.elasticsearch.launcher.CliToolLauncher'
-    )
     Write-PidRecord -Name 'elasticsearch' -ProcessId $serverPid `
         -ExpectedExecutable $elasticsearchJava `
         -RequiredCommandLineTokens $identityTokens | Out-Null
 } catch {
-    if ($launcher) { Stop-Process -Id $launcher.Id -ErrorAction SilentlyContinue }
-    throw
+    $startupError = $_
+    $cleanupErrors = [Collections.Generic.List[string]]::new()
+    if ($serverPid -and $serverPid -gt 0) {
+        try {
+            $serverIdentity = Get-ProcessIdentity -ProcessId $serverPid
+            if ($serverIdentity) {
+                Assert-ComponentProcessIdentity -Identity $serverIdentity `
+                    -ExpectedExecutable $elasticsearchJava `
+                    -RequiredCommandLineTokens $identityTokens `
+                    -Component 'Elasticsearch server startup cleanup' | Out-Null
+                Stop-Process -Id $serverPid -ErrorAction Stop
+            }
+        } catch {
+            $cleanupErrors.Add('server: ' + $_.Exception.Message)
+        }
+    }
+    if ($launcher) {
+        try {
+            $launcher.Refresh()
+            if (-not $launcher.HasExited) {
+                $launcher.Kill()
+                if (-not $launcher.WaitForExit(15000)) {
+                    throw 'launcher did not exit within 15 seconds'
+                }
+            }
+        } catch {
+            $cleanupErrors.Add('launcher: ' + $_.Exception.Message)
+        }
+    }
+    if ($cleanupErrors.Count -gt 0) {
+        throw ($startupError.Exception.Message + ' Cleanup failure(s): ' +
+            ($cleanupErrors -join '; '))
+    }
+    throw $startupError
 }
 Wait-HttpEndpoint -Uri $healthUri -TimeoutSeconds 120 | Out-Null
 Write-Output 'Started project-local Elasticsearch on 127.0.0.1:9200.'

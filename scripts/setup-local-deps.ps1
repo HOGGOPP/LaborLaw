@@ -6,6 +6,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $mysqlVersion = '8.4.10'
 $mysqlArchive = "mysql-$mysqlVersion-winx64.zip"
 $mysqlUrl = "https://cdn.mysql.com/Downloads/MySQL-8.4/$mysqlArchive"
+$expectedMysqlSha256 =
+    '3b950db31c33fb59252568c012bd9ee5fac50811e778ca7c8f1a0dc91686cd6f'
 $esVersion = '8.19.0'
 $esArchive = "elasticsearch-$esVersion-windows-x86_64.zip"
 $esUrl = "https://artifacts.elastic.co/downloads/elasticsearch/$esArchive"
@@ -17,10 +19,30 @@ function Receive-Archive([string]$Uri, [string]$Destination) {
         Write-Output "Using existing download: $safeDestination"
         return
     }
-    $partial = Assert-UnderLocalRoot(
-        "$safeDestination.partial-$([Guid]::NewGuid().ToString('N'))")
-    Write-Output "Downloading official archive: $Uri"
-    Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $partial
+    $curl = Get-Command 'curl.exe' -ErrorAction Stop
+    $partial = Assert-UnderLocalRoot("$safeDestination.partial")
+    if (-not (Test-Path -LiteralPath $partial -PathType Leaf)) {
+        [IO.File]::Create($partial).Dispose()
+        Write-Output "Downloading official archive: $Uri"
+    } else {
+        Write-Output "Resuming official archive download: $Uri"
+    }
+    & $curl.Source @(
+        '-L',
+        '--fail',
+        '--retry', '5',
+        '--retry-all-errors',
+        '--continue-at', '-',
+        '--output', $partial,
+        $Uri
+    )
+    if ($LASTEXITCODE -ne 0) {
+        throw ('Official archive download failed; rerun setup to resume the ' +
+            "project-local partial file: $partial")
+    }
+    if ((Get-Item -LiteralPath $partial).Length -le 0) {
+        throw "Official archive download was empty: $partial"
+    }
     Move-Item -LiteralPath $partial -Destination $safeDestination
 }
 
@@ -85,9 +107,11 @@ $mysqlDownload = Assert-UnderLocalRoot((Join-Path $downloads $mysqlArchive))
 Receive-Archive -Uri $mysqlUrl -Destination $mysqlDownload
 Assert-ZipIntegrity -ArchivePath $mysqlDownload
 $mysqlSha256 = (Get-FileHash -LiteralPath $mysqlDownload -Algorithm SHA256).Hash.ToLowerInvariant()
-$mysqlHashRecord = Assert-UnderLocalRoot("$mysqlDownload.sha256")
-"$mysqlSha256  $mysqlArchive" | Set-Content -LiteralPath $mysqlHashRecord -Encoding ASCII
-Write-Output "MySQL archive SHA-256 (locally computed; upstream checksum is not published at this endpoint): $mysqlSha256"
+if ($mysqlSha256 -ne $expectedMysqlSha256) {
+    throw 'MySQL archive SHA-256 verification failed.'
+}
+Write-Output ('Verified MySQL archive against the project-pinned SHA-256 ' +
+    '(upstream checksum is not published at this endpoint).')
 
 $esDownload = Assert-UnderLocalRoot((Join-Path $downloads $esArchive))
 $esChecksumDownload = Assert-UnderLocalRoot((Join-Path $downloads "$esArchive.sha512"))
