@@ -59,12 +59,17 @@ export function useQaConversation({
     state.error = toError(error)
   }
 
-  function saveIssuedSession(response) {
+  function saveIssuedSession(response, activate = true) {
     if (response?.sessionId && response?.sessionToken) {
-      sessionStore.saveQaSession({
+      const issuedSession = {
         sessionId: response.sessionId,
         sessionToken: response.sessionToken
-      })
+      }
+      if (activate) {
+        sessionStore.saveQaSession(issuedSession)
+      } else {
+        sessionStore.archiveQaSession(issuedSession)
+      }
     }
   }
 
@@ -77,7 +82,10 @@ export function useQaConversation({
 
     try {
       const response = await api.askQuestion(payload, session?.sessionToken)
-      if (!isCurrent(requestGeneration)) return null
+      if (!isCurrent(requestGeneration)) {
+        saveIssuedSession(response, false)
+        return null
+      }
 
       saveIssuedSession(response)
       if (response?.sessionId) {
@@ -85,9 +93,12 @@ export function useQaConversation({
       }
       return response
     } catch (error) {
-      if (!isCurrent(requestGeneration)) return null
-
       const failureResult = safeQaFailureResult(error)
+      if (!isCurrent(requestGeneration)) {
+        saveIssuedSession(failureResult, false)
+        return null
+      }
+
       if (failureResult) {
         saveIssuedSession(failureResult)
         if (failureResult.sessionId) {
@@ -167,7 +178,7 @@ export function useQaConversation({
 
   function newSession() {
     generation += 1
-    sessionStore.clearQaSession()
+    sessionStore.startNewQaSession()
     state.phase = 'idle'
     state.question = ''
     state.request = null

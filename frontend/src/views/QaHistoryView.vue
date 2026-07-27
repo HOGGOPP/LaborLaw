@@ -2,11 +2,17 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Calendar, Clock, DocumentCopy, RefreshRight } from '@element-plus/icons-vue'
 import { getQaSessionHistory, normalizeQaHistoryPage } from '../api/qaHistory'
-import { clearQaSession, loadQaSession } from '../qa/sessionStore'
+import {
+  listQaSessions,
+  removeQaSession,
+  loadQaSession,
+  QA_SESSIONS_CHANGED_EVENT
+} from '../qa/sessionStore'
 
 const emit = defineEmits(['open-consult'])
 
-const session = ref(loadQaSession())
+const sessions = ref(listQaSessions())
+const session = ref(loadQaSession() || sessions.value[0] || null)
 const rows = ref([])
 const loading = ref(false)
 const viewState = ref(session.value ? 'ready' : 'no-session')
@@ -24,6 +30,34 @@ function isSameSession(first, second) {
 
 function isCurrent(requestGenerationAtStart) {
   return !disposed && requestGenerationAtStart === requestGeneration
+}
+
+function syncSessions() {
+  const available = listQaSessions()
+  const selectedId = session.value?.sessionId
+  const active = loadQaSession()
+  sessions.value = available
+  session.value = (active && available.find(item => item.sessionId === active.sessionId))
+    || available.find(item => item.sessionId === selectedId)
+    || available[0]
+    || null
+}
+
+function handleSessionsChanged() {
+  syncSessions()
+  rows.value = []
+  pagination.pageNo = 1
+  pagination.total = 0
+  loadHistory(1, pagination.pageSize)
+}
+
+function selectSession(value) {
+  if (isSameSession(session.value, value)) return
+  session.value = value
+  rows.value = []
+  pagination.pageNo = 1
+  pagination.total = 0
+  loadHistory(1, pagination.pageSize)
 }
 
 function errorStatus(error) {
@@ -100,19 +134,13 @@ async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pag
   } catch (error) {
     if (!isCurrent(requestGenerationAtStart)) return
 
-    const storedSession = loadQaSession()
     const authFailure = errorStatus(error) === 401 || errorStatus(error) === 403
-    if (authFailure && !isSameSession(capturedSession, storedSession)) {
-      session.value = storedSession
-      return
-    }
 
     rows.value = []
     pagination.total = 0
     if (authFailure) {
-      clearQaSession()
-      session.value = null
-      viewState.value = 'expired'
+      removeQaSession(capturedSession.sessionId)
+      if (!sessions.value.length) viewState.value = 'expired'
     } else {
       viewState.value = 'failed'
     }
@@ -122,9 +150,9 @@ async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pag
 }
 
 function retryHistory() {
-  const storedSession = loadQaSession()
-  const sessionChanged = !isSameSession(session.value, storedSession)
-  session.value = storedSession
+  const previous = session.value
+  syncSessions()
+  const sessionChanged = !isSameSession(previous, session.value)
   return loadHistory(sessionChanged ? 1 : pagination.pageNo, pagination.pageSize)
 }
 
@@ -132,10 +160,14 @@ function openConsult() {
   emit('open-consult')
 }
 
-onMounted(() => loadHistory())
+onMounted(() => {
+  window.addEventListener(QA_SESSIONS_CHANGED_EVENT, handleSessionsChanged)
+  loadHistory()
+})
 onUnmounted(() => {
   disposed = true
   requestGeneration += 1
+  window.removeEventListener(QA_SESSIONS_CHANGED_EVENT, handleSessionsChanged)
 })
 </script>
 
@@ -143,21 +175,38 @@ onUnmounted(() => {
   <section class="page-template qa-history-page" data-testid="qa-history">
     <div class="qa-history-hero">
       <div class="hero-copy compact">
-        <p class="eyebrow">CURRENT SESSION</p>
+        <p class="eyebrow">SAVED SESSIONS</p>
         <h2>问答历史</h2>
-        <p>这里只展示当前标签页中的咨询记录。每条回答都保留状态、处理建议和后端返回的法律来源。</p>
+        <p>这里展示当前标签页保存的历史会话。切换会话即可查看对应的回答、处理建议和法律来源。</p>
       </div>
       <el-button v-if="session" :icon="RefreshRight" :loading="loading" @click="retryHistory">
         刷新记录
       </el-button>
     </div>
 
+    <nav
+      v-if="sessions.length"
+      class="qa-history-sessions"
+      aria-label="历史会话"
+    >
+      <el-button
+        v-for="(item, index) in sessions"
+        :key="item.sessionId"
+        data-testid="qa-history-session"
+        :type="isSameSession(session, item) ? 'primary' : 'default'"
+        :plain="!isSameSession(session, item)"
+        @click="selectSession(item)"
+      >
+        历史会话 {{ sessions.length - index }}
+      </el-button>
+    </nav>
+
     <section v-if="viewState === 'no-session'" class="panel qa-history-state">
       <el-empty
-        description="当前标签页还没有问答会话"
+        description="当前标签页还没有可读取的历史会话"
         data-testid="qa-history-empty"
       >
-        <p>先到智能咨询提出一个具体问题，回答和引用依据会自动保存在当前会话中。</p>
+        <p>先到智能咨询提出一个具体问题。新建会话后，已完成的回答仍会保留在这里。</p>
         <div class="qa-history-empty-actions">
           <el-button
             data-testid="qa-history-discover"

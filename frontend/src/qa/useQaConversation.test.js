@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import http from '../api/http'
-import { clearQaSession, loadQaSession, saveQaSession } from './sessionStore'
+import { clearQaSession, loadQaSession, saveQaSession, startNewQaSession } from './sessionStore'
 import { useQaConversation } from './useQaConversation'
 
 const SESSION_ID = '01K00000000000000000000000'
@@ -13,10 +13,25 @@ function completedAnswer() {
 
 function makeStore(session = null) {
   let current = session
+  let archived = session ? [session] : []
+  const remember = value => {
+    archived = [value, ...archived.filter(item => item.sessionId !== value.sessionId)]
+  }
   return {
     loadQaSession: vi.fn(() => current),
-    saveQaSession: vi.fn(value => { current = value }),
-    clearQaSession: vi.fn(() => { current = null })
+    listQaSessions: vi.fn(() => archived),
+    saveQaSession: vi.fn(value => {
+      current = value
+      remember(value)
+    }),
+    archiveQaSession: vi.fn(remember),
+    startNewQaSession: vi.fn(() => { current = null }),
+    clearQaSession: vi.fn(() => {
+      if (current) {
+        archived = archived.filter(item => item.sessionId !== current.sessionId)
+      }
+      current = null
+    })
   }
 }
 
@@ -205,11 +220,12 @@ describe('useQaConversation', () => {
 
     expect(api.askQuestion.mock.calls.map(call => call[0].clientRequestId)).toEqual(['browser-request-1', 'browser-request-2'])
     expect(store.loadQaSession()).toEqual({ sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret' })
-    expect(store.clearQaSession).toHaveBeenCalledTimes(1)
+    expect(store.startNewQaSession).toHaveBeenCalledTimes(1)
+    expect(store.clearQaSession).not.toHaveBeenCalled()
     expect(conversation.state.phase).toBe('completed')
   })
 
-  it('does not persist credentials from a stale resolved request', async () => {
+  it('archives credentials from a stale resolved request without replacing the active session', async () => {
     const oldRequest = deferred()
     const api = { askQuestion: vi.fn()
       .mockImplementationOnce(() => oldRequest.promise)
@@ -230,7 +246,40 @@ describe('useQaConversation', () => {
     await oldSubmission
 
     expect(store.saveQaSession).toHaveBeenCalledTimes(1)
+    expect(store.archiveQaSession).toHaveBeenCalledWith({
+      sessionId: SESSION_ID,
+      sessionToken: TOKEN
+    })
     expect(store.loadQaSession()).toEqual({ sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret' })
+    expect(store.listQaSessions()).toEqual([
+      { sessionId: SESSION_ID, sessionToken: TOKEN },
+      { sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret' }
+    ])
+  })
+
+  it('archives a first response that finishes after the user starts a new session', async () => {
+    const oldRequest = deferred()
+    const api = { askQuestion: vi.fn(() => oldRequest.promise) }
+    const store = makeStore()
+    const conversation = makeConversation(api, store)
+
+    const oldSubmission = conversation.submit('old question')
+    conversation.newSession()
+    oldRequest.resolve({
+      status: 'COMPLETED', sessionId: SESSION_ID, sessionToken: TOKEN,
+      answerId: ANSWER_ID, answer: completedAnswer(), citations: []
+    })
+    await oldSubmission
+
+    expect(store.loadQaSession()).toBeNull()
+    expect(store.archiveQaSession).toHaveBeenCalledWith({
+      sessionId: SESSION_ID,
+      sessionToken: TOKEN
+    })
+    expect(store.listQaSessions()).toEqual([
+      { sessionId: SESSION_ID, sessionToken: TOKEN }
+    ])
+    expect(conversation.state.phase).toBe('idle')
   })
 
   it('uses the safe FAILED payload from a non-2xx backend response', async () => {
@@ -270,7 +319,12 @@ describe('useQaConversation', () => {
     const api = { askQuestion: vi.fn() }
     saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
     sessionStorage.setItem('admin-token', 'keep')
-    const conversation = makeConversation(api, { loadQaSession, saveQaSession, clearQaSession })
+    const conversation = makeConversation(api, {
+      loadQaSession,
+      saveQaSession,
+      clearQaSession,
+      startNewQaSession
+    })
     conversation.state.question = '未签合同怎么办？'
     conversation.state.request = { clientRequestId: 'browser-request-id' }
     conversation.state.result = { status: 'COMPLETED' }
