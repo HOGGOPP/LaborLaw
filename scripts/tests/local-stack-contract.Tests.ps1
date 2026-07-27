@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 function Read-ProjectFile([string]$RelativePath) {
-    return Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $projectRoot $RelativePath)
+    $content = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $projectRoot $RelativePath)
+    return $content.Replace("`r`n", "`n")
 }
 
 function Assert-Contains(
