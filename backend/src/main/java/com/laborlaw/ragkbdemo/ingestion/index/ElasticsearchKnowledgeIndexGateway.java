@@ -3,6 +3,7 @@ package com.laborlaw.ragkbdemo.ingestion.index;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
+import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -79,6 +80,15 @@ public class ElasticsearchKnowledgeIndexGateway implements KnowledgeIndexGateway
             if (document == null || !"INGESTING".equals(document.documentStatus())) {
                 throw new IllegalArgumentException(
                         "staged documents must be INGESTING");
+            }
+            if (!EmbeddingVectorValidator.hasExpectedDimension(
+                    document.contentVector(), contentVectorDimension())) {
+                throw new IllegalArgumentException(
+                        "contentVector dimension must match the index dimension");
+            }
+            if (!EmbeddingVectorValidator.hasOnlyFiniteValues(document.contentVector())) {
+                throw new IllegalArgumentException(
+                        "contentVector values must be finite numbers");
             }
         }
         for (KnowledgeIndexDocument document : documents) {

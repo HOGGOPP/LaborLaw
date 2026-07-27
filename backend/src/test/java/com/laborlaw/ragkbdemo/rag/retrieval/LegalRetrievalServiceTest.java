@@ -65,6 +65,20 @@ class LegalRetrievalServiceTest {
     }
 
     @Test
+    void rejectsNonFiniteEmbeddingBeforeCandidateSearch() {
+        LegalRetrievalService service = new LegalRetrievalService(
+                embedding(List.of(0.1, Double.POSITIVE_INFINITY), 2),
+                (vector, limit) -> {
+                    throw new AssertionError("candidate search must not run");
+                });
+
+        assertThatThrownBy(() -> service.retrieve(request()))
+                .isInstanceOf(RagRetrievalException.class)
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("EMBEDDING_INVALID_VALUE");
+    }
+
+    @Test
     void returnsDifferentDegradedCodesForEmbeddingAndSearchOutages() {
         EmbeddingGateway failedEmbedding = new EmbeddingGateway() {
             @Override

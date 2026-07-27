@@ -46,6 +46,129 @@ function Receive-Archive([string]$Uri, [string]$Destination) {
     Move-Item -LiteralPath $partial -Destination $safeDestination
 }
 
+function Remove-InvalidDownload([string]$Destination) {
+    $safeDestination = Assert-UnderLocalRoot $Destination
+    $partial = Assert-UnderLocalRoot("$safeDestination.partial")
+    foreach ($candidate in @($safeDestination, $partial)) {
+        if ([IO.File]::Exists($candidate)) {
+            [IO.File]::Delete($candidate)
+        }
+    }
+}
+
+function Receive-VerifiedDownload(
+    [string]$Uri,
+    [string]$Destination,
+    [scriptblock]$Validate,
+    [int]$MaxAttempts = 2
+) {
+    if ($MaxAttempts -lt 1) {
+        throw 'MaxAttempts must be at least one.'
+    }
+    $safeDestination = Assert-UnderLocalRoot $Destination
+    if (Test-Path -LiteralPath $safeDestination -PathType Leaf) {
+        try {
+            & $Validate $safeDestination | Out-Null
+            Write-Output "Using verified existing download: $safeDestination"
+            return
+        } catch {
+            Write-Warning ("Discarding invalid cached download: $safeDestination. " +
+                $_.Exception.Message)
+            Remove-InvalidDownload -Destination $safeDestination
+        }
+    }
+
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        Receive-Archive -Uri $Uri -Destination $safeDestination
+        try {
+            & $Validate $safeDestination | Out-Null
+            return
+        } catch {
+            $verificationError = $_
+            Remove-InvalidDownload -Destination $safeDestination
+            if ($attempt -eq $MaxAttempts) {
+                throw ("Download verification failed after $MaxAttempts fresh " +
+                    "attempt(s): $safeDestination. " +
+                    $verificationError.Exception.Message)
+            }
+            Write-Warning ("Downloaded file failed verification; retrying from " +
+                "a clean file: $safeDestination")
+        }
+    }
+}
+
+function Get-ElasticsearchChecksum(
+    [string]$ChecksumPath,
+    [string]$ArchiveName
+) {
+    $safeChecksumPath = Assert-UnderLocalRoot $ChecksumPath
+    $checksumText = Get-Content -Raw -LiteralPath $safeChecksumPath
+    $pattern = '(?i)\A\s*([0-9a-f]{128})\s+\*?' +
+        [regex]::Escape($ArchiveName) + '\s*\z'
+    $checksumMatch = [regex]::Match($checksumText, $pattern)
+    if (-not $checksumMatch.Success) {
+        throw ("Invalid Elasticsearch SHA-512 file for ${ArchiveName}: " +
+            $safeChecksumPath)
+    }
+    return $checksumMatch.Groups[1].Value.ToLowerInvariant()
+}
+
+function Receive-VerifiedElasticsearchArchive(
+    [string]$Uri,
+    [string]$Destination,
+    [string]$ChecksumUri,
+    [string]$ChecksumDestination,
+    [string]$ArchiveName,
+    [int]$MaxAttempts = 2
+) {
+    if ($MaxAttempts -lt 1) {
+        throw 'MaxAttempts must be at least one.'
+    }
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            $checksumValidator = {
+                param($checksumPath)
+                Get-ElasticsearchChecksum `
+                    -ChecksumPath $checksumPath `
+                    -ArchiveName $ArchiveName | Out-Null
+            }
+            Receive-VerifiedDownload `
+                -Uri $ChecksumUri `
+                -Destination $ChecksumDestination `
+                -Validate $checksumValidator `
+                -MaxAttempts 1
+            $expectedSha512 = Get-ElasticsearchChecksum `
+                -ChecksumPath $ChecksumDestination `
+                -ArchiveName $ArchiveName
+            $archiveValidator = {
+                param($archivePath)
+                Assert-ZipIntegrity -ArchivePath $archivePath
+                $actualSha512 = (Get-FileHash -LiteralPath $archivePath `
+                    -Algorithm SHA512).Hash.ToLowerInvariant()
+                if ($actualSha512 -cne $expectedSha512) {
+                    throw 'Elasticsearch archive SHA-512 verification failed.'
+                }
+            }
+            Receive-VerifiedDownload `
+                -Uri $Uri `
+                -Destination $Destination `
+                -Validate $archiveValidator `
+                -MaxAttempts 1
+            return
+        } catch {
+            $verificationError = $_
+            Remove-InvalidDownload -Destination $ChecksumDestination
+            Remove-InvalidDownload -Destination $Destination
+            if ($attempt -eq $MaxAttempts) {
+                throw ("Elasticsearch archive verification failed after " +
+                    "$MaxAttempts coordinated attempt(s): " +
+                    $verificationError.Exception.Message)
+            }
+            Write-Warning ('Elasticsearch archive/checksum verification failed; ' +
+                'refreshing both official files together.')
+        }
+    }
+}
 function Assert-ZipIntegrity([string]$ArchivePath) {
     $safeArchive = Assert-UnderLocalRoot $ArchivePath
     $archive = [IO.Compression.ZipFile]::OpenRead($safeArchive)
@@ -72,23 +195,28 @@ function Install-VerifiedArchive(
         throw ('Refusing to overwrite an incomplete or unverified install: ' + $safeFinal)
     }
     $tempRoot = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'temp'))
-    $stagingDirectory = Assert-UnderLocalRoot((Join-Path $tempRoot (
+    $safeStagingDirectory = Assert-UnderLocalRoot((Join-Path $tempRoot (
         "$ArchiveRootName-$([Guid]::NewGuid().ToString('N'))")))
-    [IO.Directory]::CreateDirectory($stagingDirectory) | Out-Null
-    [IO.Compression.ZipFile]::ExtractToDirectory(
-        (Assert-UnderLocalRoot $ArchivePath), $stagingDirectory)
-    $extractedRoot = Assert-UnderLocalRoot((Join-Path $stagingDirectory $ArchiveRootName))
-    $extractedExecutable = Join-Path $extractedRoot $RequiredExecutable
-    if (-not (Test-Path -LiteralPath $extractedExecutable -PathType Leaf)) {
-        throw ("Archive did not contain $RequiredExecutable beneath " +
-            "${ArchiveRootName}: $ArchivePath")
+    [IO.Directory]::CreateDirectory($safeStagingDirectory) | Out-Null
+    try {
+        [IO.Compression.ZipFile]::ExtractToDirectory(
+            (Assert-UnderLocalRoot $ArchivePath), $safeStagingDirectory)
+        $extractedRoot = Assert-UnderLocalRoot((Join-Path `
+            $safeStagingDirectory $ArchiveRootName))
+        $extractedExecutable = Join-Path $extractedRoot $RequiredExecutable
+        if (-not (Test-Path -LiteralPath $extractedExecutable -PathType Leaf)) {
+            throw ("Archive did not contain $RequiredExecutable beneath " +
+                "${ArchiveRootName}: $ArchivePath")
+        }
+        Ensure-LocalDirectory (Split-Path -Parent $safeFinal) | Out-Null
+        Move-Item -LiteralPath $extractedRoot -Destination $safeFinal
+        Write-Output "Installed verified archive at: $safeFinal"
+    } finally {
+        if ([IO.Directory]::Exists($safeStagingDirectory)) {
+            $safeStagingDirectory = Assert-UnderLocalRoot $safeStagingDirectory
+            [IO.Directory]::Delete($safeStagingDirectory, $true)
+        }
     }
-    Ensure-LocalDirectory (Split-Path -Parent $safeFinal) | Out-Null
-    Move-Item -LiteralPath $extractedRoot -Destination $safeFinal
-    if (Test-Path -LiteralPath $stagingDirectory) {
-        Remove-Item -LiteralPath $stagingDirectory -Force
-    }
-    Write-Output "Installed verified archive at: $safeFinal"
 }
 
 Initialize-LocalRoot
@@ -104,32 +232,26 @@ if (-not (Test-Path -LiteralPath (Join-Path $script:LocalRoot 'dev.env.ps1'))) {
 }
 
 $mysqlDownload = Assert-UnderLocalRoot((Join-Path $downloads $mysqlArchive))
-Receive-Archive -Uri $mysqlUrl -Destination $mysqlDownload
-Assert-ZipIntegrity -ArchivePath $mysqlDownload
-$mysqlSha256 = (Get-FileHash -LiteralPath $mysqlDownload -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($mysqlSha256 -ne $expectedMysqlSha256) {
-    throw 'MySQL archive SHA-256 verification failed.'
+Receive-VerifiedDownload -Uri $mysqlUrl -Destination $mysqlDownload -Validate {
+    param($archivePath)
+    Assert-ZipIntegrity -ArchivePath $archivePath
+    $mysqlSha256 = (Get-FileHash -LiteralPath $archivePath `
+        -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($mysqlSha256 -ne $expectedMysqlSha256) {
+        throw 'MySQL archive SHA-256 verification failed.'
+    }
 }
 Write-Output ('Verified MySQL archive against the project-pinned SHA-256 ' +
     '(upstream checksum is not published at this endpoint).')
 
 $esDownload = Assert-UnderLocalRoot((Join-Path $downloads $esArchive))
 $esChecksumDownload = Assert-UnderLocalRoot((Join-Path $downloads "$esArchive.sha512"))
-Receive-Archive -Uri $esUrl -Destination $esDownload
-Receive-Archive -Uri $esChecksumUrl -Destination $esChecksumDownload
-$checksumText = Get-Content -Raw -LiteralPath $esChecksumDownload
-$checksumMatch = [regex]::Match($checksumText, '(?i)\b[0-9a-f]{128}\b')
-if (-not $checksumMatch.Success) {
-    throw "Invalid Elasticsearch SHA-512 file: $esChecksumDownload"
-}
-$expectedEsSha512 = $checksumMatch.Value.ToLowerInvariant()
-$actualEsSha512 = (Get-FileHash -LiteralPath $esDownload -Algorithm SHA512).Hash.ToLowerInvariant()
-if ($actualEsSha512 -ne $expectedEsSha512) {
-    throw 'Elasticsearch archive SHA-512 verification failed.'
-}
+Receive-VerifiedElasticsearchArchive -Uri $esUrl `
+    -Destination $esDownload `
+    -ChecksumUri $esChecksumUrl `
+    -ChecksumDestination $esChecksumDownload `
+    -ArchiveName $esArchive
 Write-Output 'Verified Elasticsearch archive against the official SHA-512.'
-Assert-ZipIntegrity -ArchivePath $esDownload
-
 Install-VerifiedArchive -ArchivePath $mysqlDownload `
     -ArchiveRootName "mysql-$mysqlVersion-winx64" `
     -FinalDirectory (Join-Path $script:LocalRoot "mysql/mysql-$mysqlVersion-winx64") `

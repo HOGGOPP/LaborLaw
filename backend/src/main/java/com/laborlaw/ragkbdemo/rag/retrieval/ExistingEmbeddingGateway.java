@@ -2,6 +2,7 @@ package com.laborlaw.ragkbdemo.rag.retrieval;
 
 import com.laborlaw.ragkbdemo.exception.EsOperationException;
 import com.laborlaw.ragkbdemo.service.EsIndexService;
+import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -19,15 +20,17 @@ public class ExistingEmbeddingGateway implements EmbeddingGateway {
         try {
             List<Double> vector = esIndexService.embedText(question);
             int expected = expectedDimension();
-            if (vector == null || vector.size() < expected) {
+            if (!EmbeddingVectorValidator.hasExpectedDimension(vector, expected)) {
                 throw new RagRetrievalException(
                         "EMBEDDING_DIMENSION_MISMATCH",
-                        "embedding dimension is smaller than the index dimension");
+                        "embedding dimension does not match the index dimension");
             }
-            if (vector.size() == expected) {
-                return List.copyOf(vector);
+            if (!EmbeddingVectorValidator.hasOnlyFiniteValues(vector)) {
+                throw new RagRetrievalException(
+                        "EMBEDDING_INVALID_VALUE",
+                        "embedding contains a non-finite value");
             }
-            return List.copyOf(vector.subList(0, expected));
+            return List.copyOf(vector);
         } catch (RagRetrievalException ex) {
             throw ex;
         } catch (IllegalArgumentException ex) {

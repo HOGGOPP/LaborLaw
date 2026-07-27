@@ -5,7 +5,7 @@
 The backend reads MySQL settings from environment variables and falls back to:
 
 ```text
-DB_URL=jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+DB_URL=jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
 DB_USERNAME=root
 DB_PASSWORD=
 ```
@@ -55,7 +55,7 @@ CREATE DATABASE legal_contract_assistant
 Set the connection environment variables and start the backend:
 
 ```powershell
-$env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
+$env:DB_URL="jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_USERNAME="your_user"
 $env:DB_PASSWORD="your_password"
 cd backend
@@ -92,8 +92,9 @@ silence a migration error. Back up the database, compare every existing table
 and constraint with V1–V7, and prepare a schema-specific migration before
 adopting Flyway.
 
-`backend/db/init.sql` remains a design/reference script only. It contains
-destructive statements and must not be executed against an existing database.
+`backend/db/init.sql` is an **Archived, incomplete, non-canonical historical design snapshot**.
+**Flyway V1-V7 is the sole runtime schema authority.** The snapshot contains
+destructive statements and must not be executed in any environment.
 
 ## Notes For Later Data Import
 

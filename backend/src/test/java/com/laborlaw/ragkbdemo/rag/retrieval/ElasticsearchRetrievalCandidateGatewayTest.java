@@ -78,6 +78,34 @@ class ElasticsearchRetrievalCandidateGatewayTest {
     }
 
     @Test
+    void rejectsWrongVectorDimensionBeforeSending() throws Exception {
+        AtomicReference<String> capturedPath = new AtomicReference<>();
+        ElasticsearchRetrievalCandidateGateway gateway = gateway(
+                200, SUCCESS_RESPONSE, capturedPath, new AtomicReference<>());
+
+        assertThatThrownBy(() -> gateway.search(List.of(0.1, 0.2, 0.3), 8))
+                .isInstanceOf(RagRetrievalException.class)
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("EMBEDDING_DIMENSION_MISMATCH");
+        assertThat(capturedPath.get()).isNull();
+    }
+
+    @Test
+    void rejectsNonFiniteVectorBeforeSending() throws Exception {
+        AtomicReference<String> capturedPath = new AtomicReference<>();
+        ElasticsearchRetrievalCandidateGateway gateway = gateway(
+                200, SUCCESS_RESPONSE, capturedPath, new AtomicReference<>());
+
+        assertThatThrownBy(() -> gateway.search(
+                List.of(0.1, Double.NEGATIVE_INFINITY), 8))
+                .isInstanceOf(RagRetrievalException.class)
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("EMBEDDING_INVALID_VALUE");
+        assertThat(capturedPath.get()).isNull();
+    }
+
+
+    @Test
     void rejectsHitWithoutChunkReferenceId() throws Exception {
         ElasticsearchRetrievalCandidateGateway gateway = gateway(
                 200,
@@ -221,6 +249,7 @@ class ElasticsearchRetrievalCandidateGatewayTest {
         properties.getElasticsearch().setUrl(
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/es/");
         properties.getElasticsearch().setKnowledgeIndex("formal-law-v1");
+        properties.getEmbedding().setDimension(2);
         return new ElasticsearchRetrievalCandidateGateway(
                 properties, new ObjectMapper());
     }

@@ -51,9 +51,12 @@ class SafeConfigurationDefaultsTest {
         String main = Files.readString(MAIN_CONFIG, StandardCharsets.UTF_8);
 
         assertThat(main)
-                .contains("base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://localhost:11434/v1}")
+                .contains("address: ${SERVER_ADDRESS:127.0.0.1}")
+                .contains("url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/legal_contract_assistant")
+                .contains("url: ${RAG_AI_ELASTICSEARCH_URL:http://127.0.0.1:9200}")
+                .contains("base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://127.0.0.1:11434/v1}")
                 .contains("dimension: ${RAG_AI_EMBEDDING_DIMENSION:2560}")
-                .contains("base-url: ${RAG_AI_CHAT_BASE_URL:http://localhost:11434/v1}")
+                .contains("base-url: ${RAG_AI_CHAT_BASE_URL:http://127.0.0.1:11434/v1}")
                 .contains("structured-output-mode: ${RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE:JSON_SCHEMA}");
     }
 }

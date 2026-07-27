@@ -37,7 +37,7 @@ proj1/
 
 ## 后端启动
 
-以下命令均假设当前项目路径为 `G:\LaborLawAI`，并在 PowerShell 中执行。
+以下命令均从仓库根目录（包含 `backend`、`frontend` 和 `scripts` 的目录）在 PowerShell 中执行。
 
 ### 1. 准备 Java 和 Maven
 
@@ -64,14 +64,16 @@ CREATE DATABASE legal_contract_assistant
   COLLATE utf8mb4_unicode_ci;
 ```
 
-后端启动时，Flyway 会按顺序自动执行 `backend/src/main/resources/db/migration` 下的 V1–V7 迁移。`backend/db/init.sql` 仅保留为完整设计参考，其中含有 `DROP TABLE`，不能作为应用运行期初始化脚本，也不要用于已有数据的环境。
+后端启动时，Flyway 会按顺序自动执行 `backend/src/main/resources/db/migration` 下的 V1–V7 迁移。
+`backend/db/init.sql` is an **Archived, incomplete, non-canonical historical design snapshot**.
+**Flyway V1-V7 is the sole runtime schema authority.** 该快照包含破坏性的 `DROP TABLE`，不得执行，也不能作为应用运行期初始化脚本。
 
 ### 3. 配置后端环境变量
 
 数据库密码、模型密钥和管理员令牌没有可用的内置默认值。连接相应服务前请显式设置：
 
 ```powershell
-$env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
+$env:DB_URL="jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_USERNAME="root"
 $env:DB_PASSWORD="your_password"
 $env:ZAI_API_KEY="your_zhipu_api_key"
@@ -92,14 +94,13 @@ $env:ADMIN_ACCOUNTS="editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE
 ### 4. 启动后端开发服务
 
 ```powershell
-cd G:\LaborLawAI\backend
-mvn spring-boot:run
+mvn -f .\backend\pom.xml spring-boot:run
 ```
 
 启动成功后，后端默认监听：
 
 ```text
-http://localhost:8080
+http://127.0.0.1:8080
 ```
 
 ### 5. 验证后端是否启动成功
@@ -107,7 +108,7 @@ http://localhost:8080
 新开一个 PowerShell 窗口执行：
 
 ```powershell
-curl.exe "http://localhost:8080/api/health"
+curl.exe "http://127.0.0.1:8080/api/health"
 ```
 
 预期返回统一响应结构，`code=0` 表示成功。
@@ -117,27 +118,24 @@ curl.exe "http://localhost:8080/api/health"
 运行测试：
 
 ```powershell
-cd G:\LaborLawAI\backend
-mvn test
+mvn -f .\backend\pom.xml test
 ```
 
 打包：
 
 ```powershell
-cd G:\LaborLawAI\backend
-mvn package -DskipTests
+mvn -f .\backend\pom.xml package -DskipTests
 ```
 
 打包后运行 JAR：
 
 ```powershell
-cd G:\LaborLawAI\backend
-java -jar target/legal-contract-assistant-0.0.1-SNAPSHOT.jar
+java -jar .\backend\target\legal-contract-assistant-0.0.1-SNAPSHOT.jar
 ```
 
 ## 前端启动
 
-以下命令均假设当前项目路径为 `G:\LaborLawAI`，并在 PowerShell 中执行。
+以下命令均从仓库根目录（包含 `backend`、`frontend` 和 `scripts` 的目录）在 PowerShell 中执行。
 
 ### 1. 准备 Node.js 和 npm
 
@@ -153,14 +151,13 @@ npm -v
 可以复制示例环境文件：
 
 ```powershell
-cd G:\LaborLawAI\frontend
-Copy-Item .env.example .env -Force
+Copy-Item .\frontend\.env.example .\frontend\.env -Force
 ```
 
 常用配置项：
 
 ```text
-VITE_API_BASE_URL=http://localhost:8080
+VITE_API_BASE_URL=http://127.0.0.1:8080
 VITE_ADMIN_API_TOKEN=local-dev-admin-token
 ```
 
@@ -172,8 +169,7 @@ VITE_ADMIN_API_TOKEN=local-dev-admin-token
 ### 3. 安装前端依赖
 
 ```powershell
-cd G:\LaborLawAI\frontend
-npm.cmd install
+npm.cmd --prefix .\frontend install
 ```
 
 如果依赖已经安装过，也可以跳过本步骤。
@@ -181,45 +177,41 @@ npm.cmd install
 ### 4. 启动前端开发服务
 
 ```powershell
-cd G:\LaborLawAI\frontend
-npm.cmd run dev
+npm.cmd --prefix .\frontend run dev
 ```
 
 启动成功后，浏览器访问：
 
 ```text
-http://localhost:5173
+http://127.0.0.1:5173
 ```
 
-前端开发服务会通过 Vite 代理把 `/api` 请求转发到后端 `http://localhost:8080`。
+前端开发服务会通过 Vite 代理把 `/api` 请求转发到后端 `http://127.0.0.1:8080`。
 
 ### 5. 前端测试和生产构建
 
 运行测试：
 
 ```powershell
-cd G:\LaborLawAI\frontend
-npm.cmd test
+npm.cmd --prefix .\frontend test
 ```
 
 生产构建：
 
 ```powershell
-cd G:\LaborLawAI\frontend
-npm.cmd run build
+npm.cmd --prefix .\frontend run build
 ```
 
 预览生产构建结果：
 
 ```powershell
-cd G:\LaborLawAI\frontend
-npm.cmd run preview
+npm.cmd --prefix .\frontend run preview
 ```
 
 预览地址通常为：
 
 ```text
-http://localhost:4173
+http://127.0.0.1:4173
 ```
 
 ## 健康检查
@@ -227,7 +219,7 @@ http://localhost:4173
 后端接口：
 
 ```text
-GET http://localhost:8080/api/health
+GET http://127.0.0.1:8080/api/health
 ```
 
 预期返回：
@@ -239,7 +231,7 @@ GET http://localhost:8080/api/health
 前端开发环境通过 Vite 代理访问：
 
 ```text
-GET http://localhost:5173/api/health
+GET http://127.0.0.1:5173/api/health
 ```
 
 ## 前后端跨域处理
@@ -254,14 +246,14 @@ GET http://localhost:5173/api/health
 server: {
   proxy: {
     '/api': {
-      target: 'http://localhost:8080',
+      target: 'http://127.0.0.1:8080',
       changeOrigin: true
     }
   }
 }
 ```
 
-前端代码统一请求 `/api/health`。开发环境下浏览器访问的是 `localhost:5173`，Vite 会把 `/api` 请求转发给 `localhost:8080`，从而避开浏览器跨域限制。
+前端代码统一请求 `/api/health`。开发环境下浏览器访问的是 `127.0.0.1:5173`，Vite 会把 `/api` 请求转发给 `127.0.0.1:8080`，从而避开浏览器跨域限制。
 
 ### 2. 后端 CORS
 
@@ -270,23 +262,24 @@ server: {
 ```java
 registry.addMapping("/api/**")
         .allowedOrigins(
-                "http://localhost:5173",
                 "http://127.0.0.1:5173",
-                "http://localhost:4173",
-                "http://127.0.0.1:4173"
-        )
-        .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-        .allowedHeaders("*");
+                "http://localhost:5173")
+        .allowedMethods("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD")
+        .allowedHeaders("*")
+        .exposedHeaders("Allow")
+        .allowCredentials(false)
+        .maxAge(3600);
 ```
 
-如果以后前端端口变化，例如 Vite 自动切到 `5174`，需要把对应 origin 加到后端 CORS 白名单，或固定前端端口。
+后端只接受上述两个精确 origin，不使用通配符，也不为预览端口自动放行。如果前端端口变化，需要先把完整 origin 加入后端白名单并重启后端。
+Only the two exact origins above are accepted.
 
 ## 环境变量
 
 后端不内置真实凭据。接入数据库或 RAG 能力时，请按需显式配置：
 
 ```powershell
-$env:DB_URL="jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
+$env:DB_URL="jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
 $env:DB_USERNAME="root"
 $env:DB_PASSWORD="your_password"
 $env:ZAI_API_KEY="your_zhipu_api_key"
@@ -315,7 +308,7 @@ $env:ADMIN_ACCOUNTS="editor|local-dev-admin-token|KNOWLEDGE_READ,KNOWLEDGE_WRITE
 后端默认连接：
 
 ```text
-jdbc:mysql://localhost:3306/legal_contract_assistant
+jdbc:mysql://127.0.0.1:3306/legal_contract_assistant
 ```
 
 运行期迁移目录：
@@ -367,7 +360,7 @@ CORS 预检也已验证，后端会返回：
 
 ```text
 Access-Control-Allow-Origin: http://localhost:5173
-Access-Control-Allow-Methods: GET,POST,PUT,DELETE,OPTIONS
+Access-Control-Allow-Methods: GET,POST,PUT,DELETE,PATCH,OPTIONS,HEAD
 ```
 
 ## 常见问题
@@ -388,7 +381,7 @@ mvn spring-boot:run -Dspring-boot.run.arguments="--server.port=8081"
 如果后端改为 8081，前端代理也要同步改为：
 
 ```js
-target: 'http://localhost:8081'
+target: 'http://127.0.0.1:8081'
 ```
 
 ### 前端无法访问后端接口
@@ -396,8 +389,8 @@ target: 'http://localhost:8081'
 优先检查：
 
 - 后端是否已启动。
-- `http://localhost:8080/api/health` 是否返回 `{"status":"ok"}`。
-- 前端是否通过 `http://localhost:5173` 访问，而不是直接打开 `index.html`。
+- `http://127.0.0.1:8080/api/health` 是否返回 `{"status":"ok"}`。
+- 前端是否通过 `http://127.0.0.1:5173` 访问，而不是直接打开 `index.html`。
 - `frontend/vite.config.js` 中代理目标端口是否和后端端口一致。
 - 后端 CORS 白名单是否包含当前前端 origin。
 
@@ -424,7 +417,7 @@ npm.cmd --version
 
 - 未配置 MySQL：Flyway 启动迁移以及涉及数据库读写的接口会失败。
 - 未配置 Elasticsearch：`/api/es/init-index`、`/api/legal-documents/{id}/index` 和 `/api/ai/ping` 的 ES 检查会失败。
-- 只启动本地开发页面时，`http://localhost:8080/api/health` 仍可用于确认后端是否起来。
+- 只启动本地开发页面时，`http://127.0.0.1:8080/api/health` 仍可用于确认后端是否起来。
 
 ## QA ask backend routes and configuration
 

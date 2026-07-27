@@ -1,5 +1,6 @@
 package com.laborlaw.ragkbdemo.rag.retrieval;
 
+import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import org.springframework.stereotype.Service;
 
 import java.text.Normalizer;
@@ -31,16 +32,23 @@ public class LegalRetrievalService {
     public RagRetrievalResult retrieve(RagRetrievalRequest request) {
         List<Double> vector;
         try {
-            vector = List.copyOf(embeddingGateway.embed(request.question()));
+            vector = embeddingGateway.embed(request.question());
         } catch (RagRetrievalException ex) {
             return degradeOrRethrow(ex);
         }
         int expected = embeddingGateway.expectedDimension();
-        if (vector.size() != expected) {
+        if (!EmbeddingVectorValidator.hasExpectedDimension(vector, expected)) {
             throw new RagRetrievalException(
                     "EMBEDDING_DIMENSION_MISMATCH",
                     "embedding dimension does not match configured index dimension");
         }
+        if (!EmbeddingVectorValidator.hasOnlyFiniteValues(vector)) {
+            throw new RagRetrievalException(
+                    "EMBEDDING_INVALID_VALUE",
+                    "embedding contains a non-finite value");
+        }
+        vector = List.copyOf(vector);
+
 
         List<RetrievalCandidate> candidates;
         try {

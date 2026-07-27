@@ -17,6 +17,8 @@ function Wait-PidFile([string]$Path, [int]$TimeoutSeconds) {
     throw "Timed out waiting for Elasticsearch PID file: $safePath"
 }
 
+Import-LocalEnvironment
+Assert-LocalElasticsearchTarget
 Initialize-LocalRoot
 $elasticsearchHome = Assert-UnderLocalRoot(
     (Join-Path $script:LocalRoot 'elasticsearch/elasticsearch-8.19.0'))
@@ -97,11 +99,14 @@ try {
         try {
             $serverIdentity = Get-ProcessIdentity -ProcessId $serverPid
             if ($serverIdentity) {
-                Assert-ComponentProcessIdentity -Identity $serverIdentity `
+                $validatedIdentity = Assert-ComponentProcessIdentity `
+                    -Identity $serverIdentity `
                     -ExpectedExecutable $elasticsearchJava `
                     -RequiredCommandLineTokens $identityTokens `
-                    -Component 'Elasticsearch server startup cleanup' | Out-Null
-                Stop-Process -Id $serverPid -ErrorAction Stop
+                    -Component 'Elasticsearch server startup cleanup'
+                Stop-ValidatedProcessIdentity `
+                    -Identity $validatedIdentity `
+                    -Component 'Elasticsearch server startup cleanup'
             }
         } catch {
             $cleanupErrors.Add('server: ' + $_.Exception.Message)

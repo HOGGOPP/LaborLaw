@@ -21,6 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class EsIndexServiceTest {
+    private String embeddingResponseBody =
+            "{\"data\":[{\"embedding\":[1.0,2.0,3.0]}]}";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final List<CapturedRequest> requests = new ArrayList<>();
@@ -83,7 +85,7 @@ class EsIndexServiceTest {
     @Test
     void embedTextUsesEmbeddingEndpointAndParsesVector() throws Exception {
         startServer(false);
-        RagAiProperties properties = properties(baseUrl(), 2560);
+        RagAiProperties properties = properties(baseUrl(), 3);
         RagAiProperties.ModelEndpoint embedding = properties.getEmbedding();
         embedding.setBaseUrl(baseUrl() + "/v1");
         embedding.setApiKey("test-key");
@@ -101,17 +103,58 @@ class EsIndexServiceTest {
     @Test
     void sendsConfiguredEmbeddingDimension() throws Exception {
         startServer(false);
-        RagAiProperties properties = properties(baseUrl(), 2560);
+        RagAiProperties properties = properties(baseUrl(), 3);
         properties.getEmbedding().setBaseUrl(baseUrl() + "/v1");
         properties.getEmbedding().setModel("embedding-3");
-        properties.getEmbedding().setDimension(2048);
+        properties.getEmbedding().setDimension(3);
         EsIndexService service = new EsIndexService(properties, objectMapper, HttpClient.newHttpClient());
 
         service.embedText("劳动合同");
 
         JsonNode body = objectMapper.readTree(requests.get(requests.size() - 1).body());
         assertThat(body.path("model").asText()).isEqualTo("embedding-3");
-        assertThat(body.path("dimensions").asInt()).isEqualTo(2048);
+        assertThat(body.path("dimensions").asInt()).isEqualTo(3);
+    }
+
+    @Test
+    void rejectsEmbeddingWithWrongDimension() throws Exception {
+        startServer(false);
+        RagAiProperties properties = properties(baseUrl(), 2);
+        properties.getEmbedding().setBaseUrl(baseUrl() + "/v1");
+        EsIndexService service = new EsIndexService(
+                properties, objectMapper, HttpClient.newHttpClient());
+
+        assertThatThrownBy(() -> service.embedText("question"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Failed to parse embedding response");
+    }
+
+    @Test
+    void rejectsNonNumericEmbeddingValues() throws Exception {
+        embeddingResponseBody = "{\"data\":[{\"embedding\":[1.0,\"bad\",3.0]}]}";
+        startServer(false);
+        RagAiProperties properties = properties(baseUrl(), 3);
+        properties.getEmbedding().setBaseUrl(baseUrl() + "/v1");
+        EsIndexService service = new EsIndexService(
+                properties, objectMapper, HttpClient.newHttpClient());
+
+        assertThatThrownBy(() -> service.embedText("question"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Failed to parse embedding response");
+    }
+
+    @Test
+    void rejectsNonFiniteEmbeddingValues() throws Exception {
+        embeddingResponseBody = "{\"data\":[{\"embedding\":[1.0,1e999,3.0]}]}";
+        startServer(false);
+        RagAiProperties properties = properties(baseUrl(), 3);
+        properties.getEmbedding().setBaseUrl(baseUrl() + "/v1");
+        EsIndexService service = new EsIndexService(
+                properties, objectMapper, HttpClient.newHttpClient());
+
+        assertThatThrownBy(() -> service.embedText("question"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Failed to parse embedding response");
     }
 
     @Test
@@ -191,7 +234,7 @@ class EsIndexServiceTest {
                     exchange.getRequestHeaders().getFirst("Authorization")
             ));
             if ("POST".equals(exchange.getRequestMethod())) {
-                respond(exchange, 200, "{\"data\":[{\"embedding\":[1.0,2.0,3.0]}]}");
+                respond(exchange, 200, embeddingResponseBody);
                 return;
             }
             respond(exchange, 405, "{}");

@@ -7,33 +7,25 @@ function Invoke-MySqlQuery([string]$Sql) {
     if (-not (Test-Path -LiteralPath $mysqlClient -PathType Leaf)) {
         throw 'Project-local MySQL client is missing.'
     }
-
-    $previousPassword = [Environment]::GetEnvironmentVariable(
-        'MYSQL_PWD', 'Process')
-    try {
-        [Environment]::SetEnvironmentVariable(
-            'MYSQL_PWD', $env:DB_PASSWORD, 'Process')
-        $arguments = @(
-            '--protocol=TCP',
-            '--host=127.0.0.1',
-            '--port=3306',
-            "--user=$($env:DB_USERNAME)",
-            '--database=legal_contract_assistant',
-            '--batch',
-            '--skip-column-names',
-            '--silent'
-        )
-        $result = @($Sql | & $mysqlClient $arguments 2>$null)
-        if ($LASTEXITCODE -ne 0) {
-            throw 'Project-local MySQL verification query failed.'
-        }
-        return $result
-    } finally {
-        [Environment]::SetEnvironmentVariable(
-            'MYSQL_PWD', $previousPassword, 'Process')
-    }
+    $arguments = @(
+        '--protocol=TCP',
+        '--host=127.0.0.1',
+        '--port=3306',
+        "--user=$($env:DB_USERNAME)",
+        '--database=legal_contract_assistant',
+        '--batch',
+        '--skip-column-names',
+        '--silent'
+    )
+    return @(Invoke-WithMySqlClientEnvironment `
+        -Password $env:DB_PASSWORD -Action {
+            $result = @($Sql | & $mysqlClient $arguments 2>$null)
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Project-local MySQL verification query failed.'
+            }
+            return $result
+        })
 }
-
 function Get-SuccessfulFlywayVersions {
     return @(Invoke-MySqlQuery -Sql @'
 SELECT version
@@ -41,6 +33,25 @@ FROM flyway_schema_history
 WHERE success = 1 AND version IS NOT NULL
 ORDER BY installed_rank;
 '@ | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+}
+
+function Get-PersistedChatModel([string]$PublicAnswerId) {
+    if ($PublicAnswerId -cnotmatch '^[0-9A-HJKMNP-TV-Z]{26}$') {
+        throw 'QA answer id is not a valid public ULID.'
+    }
+    $models = @(Invoke-MySqlQuery -Sql @"
+SELECT run.model_name
+FROM ai_generation_run run
+JOIN qa_answer answer_record
+    ON answer_record.id = run.answer_id
+WHERE answer_record.public_id = '$PublicAnswerId'
+ORDER BY run.id DESC
+LIMIT 1;
+"@ | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    if ($models.Count -ne 1) {
+        throw 'QA generation did not persist exactly one current chat model.'
+    }
+    return $models[0]
 }
 
 function Get-LocalImportState {
@@ -158,6 +169,12 @@ function Invoke-RequiredRestMethod([hashtable]$Parameters, [string]$Boundary) {
     }
 }
 
+function ConvertTo-Utf8JsonBody([object]$Value) {
+    $json = $Value | ConvertTo-Json -Compress
+    Write-Output -NoEnumerate (
+        [Text.Encoding]::UTF8.GetBytes($json))
+}
+
 function New-DifferentSessionToken([string]$IssuedToken) {
     do {
         $bytes = New-Object byte[] 32
@@ -173,10 +190,11 @@ function New-DifferentSessionToken([string]$IssuedToken) {
     return $candidate
 }
 
-Initialize-LocalRoot
 Import-LocalEnvironment -RejectPlaceholders
 Assert-ZhipuLocalContract
 Assert-AsciiMySqlPassword -Password $env:DB_PASSWORD | Out-Null
+Assert-LocalMutationTargets
+Initialize-LocalRoot
 
 $health = Invoke-RequiredRestMethod -Boundary 'Backend health' -Parameters @{
     Uri = 'http://127.0.0.1:8080/api/health'
@@ -307,7 +325,7 @@ $ask = Invoke-RequiredRestMethod -Boundary 'QA ask' -Parameters @{
     Uri = 'http://127.0.0.1:8080/api/qa/ask'
     Method = 'Post'
     ContentType = 'application/json; charset=utf-8'
-    Body = ($askPayload | ConvertTo-Json)
+    Body = ConvertTo-Utf8JsonBody -Value $askPayload
     TimeoutSec = 240
 }
 if ($ask.code -ne 0 -or
@@ -333,7 +351,7 @@ while ($ask.data.status -eq 'GENERATING' -and (Get-Date) -lt $deadline) {
         Method = 'Post'
         Headers = @{ 'X-QA-Session-Token' = $sessionToken }
         ContentType = 'application/json; charset=utf-8'
-        Body = ($askPayload | ConvertTo-Json)
+        Body = ConvertTo-Utf8JsonBody -Value $askPayload
         TimeoutSec = 240
     }
     if ($ask.code -ne 0 -or $ask.data.sessionId -cne $sessionId -or
@@ -370,6 +388,11 @@ if ($historyAnswer.Count -ne 1 -or
 }
 
 $differentToken = New-DifferentSessionToken -IssuedToken $sessionToken
+$actualChatModel = Get-PersistedChatModel -PublicAnswerId $answerId
+if ($actualChatModel -cne 'glm-4.7') {
+    throw "QA generation used unexpected chat model: $actualChatModel"
+}
+
 $forbiddenStatus = 0
 try {
     Invoke-RestMethod `
@@ -393,3 +416,4 @@ Write-Output ("Successful Flyway versions: " +
 Write-Output "Stable local knowledge sources: $($actualGroupCodes.Count)"
 Write-Output "Public knowledge documents: $($publicKnowledge.data.total)"
 Write-Output "QA terminal status: $terminalStatus"
+Write-Output 'QA chat model: glm-4.7'

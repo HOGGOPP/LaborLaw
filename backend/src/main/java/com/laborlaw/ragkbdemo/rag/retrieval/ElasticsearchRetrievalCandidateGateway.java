@@ -3,6 +3,7 @@ package com.laborlaw.ragkbdemo.rag.retrieval;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
+import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -34,6 +35,7 @@ public class ElasticsearchRetrievalCandidateGateway
             "source_label",
             "content");
 
+    private static final int DENSE_VECTOR_MAX_DIMENSION = 2048;
     private final RagAiProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -62,6 +64,19 @@ public class ElasticsearchRetrievalCandidateGateway
             List<Double> vector,
             int candidateLimit
     ) {
+        int expected = contentVectorDimension();
+        URI target = searchUri();
+        if (!EmbeddingVectorValidator.hasExpectedDimension(vector, expected)) {
+            throw new RagRetrievalException(
+                    "EMBEDDING_DIMENSION_MISMATCH",
+                    "embedding dimension does not match the index dimension");
+        }
+        if (!EmbeddingVectorValidator.hasOnlyFiniteValues(vector)) {
+            throw new RagRetrievalException(
+                    "EMBEDDING_INVALID_VALUE",
+                    "embedding contains a non-finite value");
+        }
+
         Map<String, Object> knn = new LinkedHashMap<>();
         knn.put("field", "content_vector");
         knn.put("query_vector", vector);
@@ -76,7 +91,7 @@ public class ElasticsearchRetrievalCandidateGateway
                         "section", "article_no", "source_url", "content",
                         "authority_level", "effective_from", "effective_to"));
         try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(searchUri())
+            HttpRequest.Builder builder = HttpRequest.newBuilder(target)
                     .timeout(TIMEOUT)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(
@@ -172,6 +187,17 @@ public class ElasticsearchRetrievalCandidateGateway
                 && node.canConvertToLong()
                 && node.longValue() > 0;
     }
+
+    private int contentVectorDimension() {
+        RagAiProperties.ModelEndpoint embedding =
+                properties == null ? null : properties.getEmbedding();
+        Integer configured = embedding == null ? null : embedding.getDimension();
+        if (configured == null || configured <= 0) {
+            return DENSE_VECTOR_MAX_DIMENSION;
+        }
+        return Math.min(configured, DENSE_VECTOR_MAX_DIMENSION);
+    }
+
 
     private URI searchUri() {
         RagAiProperties.Elasticsearch es = properties.getElasticsearch();

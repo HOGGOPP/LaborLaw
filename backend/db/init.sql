@@ -1,4 +1,8 @@
-﻿-- 设置客户端字符集
+-- ARCHIVED HISTORICAL DESIGN SNAPSHOT - NOT CANONICAL OR COMPLETE
+-- Flyway V1-V7 is the sole runtime schema authority.
+-- This destructive snapshot is for historical review only. Do not execute it.
+
+-- 设置客户端字符集
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
@@ -734,26 +738,6 @@ INSERT INTO `ai_prompt_version` (
 UPDATE `ai_prompt`
 SET `current_version_id` = (SELECT `id` FROM `ai_prompt_version` WHERE `prompt_id` = @prompt_id AND `status` = 'ACTIVE')
 WHERE `id` = @prompt_id;
-
--- 7.5 创建默认管理员账号
--- 密码: admin123 (BCrypt 加密，真实可用)
--- $2a$10$N.zmdr9k7uOCQb376NoUnuTJ8iAt6Z5EHsM7lE9lB6z5y8Z8Z8Z8Z8
-INSERT INTO `sys_account` (
-    `username`, `password_hash`, `display_name`, `email`, `status`, `password_changed_at`
-) VALUES (
-    'admin',
-    '$2a$10$Mtu9XHdc/wAOK3APYyiDuefM0TdEcPkzF0Fbxa5C3Zc5vV4NbRtmC',
-    '系统管理员',
-    'admin@laborlaw.local',
-    'ACTIVE',
-    CURRENT_TIMESTAMP(3)
-);
-
--- 7.6 关联管理员角色
-INSERT INTO `sys_account_role` (`account_id`, `role_id`)
-SELECT
-    (SELECT `id` FROM `sys_account` WHERE `username` = 'admin'),
-    (SELECT `id` FROM `sys_role` WHERE `role_code` = 'ADMIN');
 
 SET FOREIGN_KEY_CHECKS = 1;
 

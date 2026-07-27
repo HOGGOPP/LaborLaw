@@ -17,6 +17,9 @@ class FlywayMigrationContractTest {
 
     private static final Path MIGRATIONS =
             Path.of("src/main/resources/db/migration");
+    private static final Path ARCHIVED_INIT = Path.of("db/init.sql");
+    private static final Path README = Path.of("../README.md");
+    private static final Path MYSQL_GUIDE = Path.of("../docs/mysql-setup.md");
     private static final Pattern DESTRUCTIVE_SQL = Pattern.compile(
             "(?im)^\\s*(DROP\\s+(DATABASE|TABLE)|TRUNCATE\\s+TABLE|DELETE\\s+FROM)\\b"
     );
@@ -150,6 +153,26 @@ private static boolean isEscapedByOddBackslashes(String sql, int index) {
         throw new AssertionError(description + " is missing from executable statements");
     }
 
+    @Test
+    void archivedInitIsNonCanonicalAndContainsNoDefaultAccount() throws IOException {
+        String init = Files.readString(ARCHIVED_INIT, StandardCharsets.UTF_8);
+        String readme = Files.readString(README, StandardCharsets.UTF_8);
+        String mysqlGuide = Files.readString(MYSQL_GUIDE, StandardCharsets.UTF_8);
+
+        assertThat(init)
+                .startsWith("-- ARCHIVED HISTORICAL DESIGN SNAPSHOT")
+                .contains("Flyway V1-V7 is the sole runtime schema authority")
+                .doesNotContain(
+                        "admin123",
+                        "INSERT INTO `sys_account`",
+                        "INSERT INTO `sys_account_role`");
+        assertThat(readme)
+                .contains("Archived, incomplete, non-canonical historical design snapshot")
+                .contains("Flyway V1-V7 is the sole runtime schema authority");
+        assertThat(mysqlGuide)
+                .contains("Archived, incomplete, non-canonical historical design snapshot")
+                .contains("Flyway V1-V7 is the sole runtime schema authority");
+    }
     @Test
     void migrationFilesHaveExpectedOrder() throws IOException {
         List<String> names;

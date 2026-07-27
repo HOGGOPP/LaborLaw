@@ -80,6 +80,37 @@ function Import-LocalEnvironment([switch]$RejectPlaceholders) {
     }
 }
 
+function Assert-LocalDatabaseTarget {
+    $databaseUrl = [Environment]::GetEnvironmentVariable(
+        'DB_URL', 'Process')
+    $expectedTarget =
+        '^jdbc:mysql://127[.]0[.]0[.]1:3306/legal_contract_assistant(?:[?].*)?$'
+    if ([string]::IsNullOrWhiteSpace($databaseUrl) -or
+        $databaseUrl -cnotmatch $expectedTarget) {
+        throw 'DB_URL must target 127.0.0.1:3306/legal_contract_assistant.'
+    }
+}
+
+function Assert-LocalElasticsearchTarget {
+    $elasticsearchUrl = [Environment]::GetEnvironmentVariable(
+        'RAG_AI_ELASTICSEARCH_URL', 'Process')
+    if ($elasticsearchUrl -cne 'http://127.0.0.1:9200') {
+        throw ('RAG_AI_ELASTICSEARCH_URL must be ' +
+            'http://127.0.0.1:9200.')
+    }
+    $knowledgeIndex = [Environment]::GetEnvironmentVariable(
+        'RAG_AI_KNOWLEDGE_INDEX', 'Process')
+    if ($knowledgeIndex -cne 'legal_knowledge_index_v1') {
+        throw ('RAG_AI_KNOWLEDGE_INDEX must be ' +
+            'legal_knowledge_index_v1.')
+    }
+}
+
+function Assert-LocalMutationTargets {
+    Assert-LocalDatabaseTarget
+    Assert-LocalElasticsearchTarget
+}
+
 function Assert-ZhipuLocalContract {
     $expectedValues = [ordered]@{
         RAG_AI_EMBEDDING_BASE_URL =
@@ -146,33 +177,140 @@ function Complete-MySqlProvisioning(
     & $WriteMarker
 }
 
+function Test-IsManagedApplicationEnvironmentName([string]$Name) {
+    if ($Name -eq 'MYSQL_PWD') { return $true }
+    return $Name -match ('(?i)^(DB_|ADMIN_|APP_|ZAI_|RAG_|OPENAI_|' +
+        'ANTHROPIC_|VITE_|LOCAL_KNOWLEDGE_|ES_|FLYWAY_|' +
+        'SPRING_|SERVER_|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|' +
+        'MANAGEMENT_|LOGGING_|MYBATIS_)')
+}
+function Invoke-WithScopedApplicationEnvironment(
+    [string[]]$AllowedNames,
+    [hashtable]$Values,
+    [scriptblock]$Action
+) {
+    if (-not $Action) { throw 'Scoped environment action is required.' }
+    $allowed = New-Object 'Collections.Generic.HashSet[string]' (
+        [StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @($AllowedNames)) {
+        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+        $allowed.Add($name) | Out-Null
+    }
+    foreach ($entryName in @($Values.Keys)) {
+        if (-not $allowed.Contains([string]$entryName)) {
+            throw "Scoped environment value is not allowlisted: $entryName"
+        }
+    }
+    $before = [Environment]::GetEnvironmentVariables('Process')
+    $originalValues = @{}
+    foreach ($entryName in @($before.Keys)) {
+        $name = [string]$entryName
+        if (Test-IsManagedApplicationEnvironmentName -Name $name) {
+            $originalValues[$name] = [string]$before[$entryName]
+        }
+    }
+    try {
+        foreach ($name in $originalValues.Keys) {
+            [Environment]::SetEnvironmentVariable([string]$name, $null, 'Process')
+        }
+        foreach ($entryName in @($Values.Keys)) {
+            [Environment]::SetEnvironmentVariable(
+                [string]$entryName, [string]$Values[$entryName], 'Process')
+        }
+        & $Action
+    } finally {
+        $after = [Environment]::GetEnvironmentVariables('Process')
+        foreach ($entryName in @($after.Keys)) {
+            $name = [string]$entryName
+            if (Test-IsManagedApplicationEnvironmentName -Name $name) {
+                [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+            }
+        }
+        foreach ($name in $originalValues.Keys) {
+            [Environment]::SetEnvironmentVariable(
+                [string]$name, [string]$originalValues[$name], 'Process')
+        }
+    }
+}
+
 function Invoke-WithElasticsearchEnvironment(
     [string]$JavaHome,
     [string]$ConfigPath,
     [scriptblock]$Action
 ) {
-    $environmentNames = @('ES_JAVA_HOME', 'ES_PATH_CONF', 'ES_JAVA_OPTS')
-    $originalValues = @{}
-    foreach ($name in $environmentNames) {
-        $originalValues[$name] =
-            [Environment]::GetEnvironmentVariable($name, 'Process')
+    $values = @{
+        ES_JAVA_HOME = $JavaHome
+        ES_PATH_CONF = $ConfigPath
     }
-    try {
-        [Environment]::SetEnvironmentVariable(
-            'ES_JAVA_HOME', $JavaHome, 'Process')
-        [Environment]::SetEnvironmentVariable(
-            'ES_PATH_CONF', $ConfigPath, 'Process')
-        [Environment]::SetEnvironmentVariable(
-            'ES_JAVA_OPTS', $null, 'Process')
-        & $Action
-    } finally {
-        foreach ($name in $environmentNames) {
-            [Environment]::SetEnvironmentVariable(
-                $name, $originalValues[$name], 'Process')
-        }
-    }
+    Invoke-WithScopedApplicationEnvironment `
+        -AllowedNames @('ES_JAVA_HOME', 'ES_PATH_CONF') `
+        -Values $values -Action $Action
 }
 
+function Invoke-WithMySqlServerEnvironment([scriptblock]$Action) {
+    Invoke-WithScopedApplicationEnvironment `
+        -AllowedNames @() -Values @{} -Action $Action
+}
+
+function Invoke-WithMySqlClientEnvironment(
+    [string]$Password,
+    [scriptblock]$Action
+) {
+    $values = @{}
+    if (-not [string]::IsNullOrEmpty($Password)) {
+        $values.MYSQL_PWD = $Password
+    }
+    Invoke-WithScopedApplicationEnvironment `
+        -AllowedNames @('MYSQL_PWD') -Values $values -Action $Action
+}
+
+function Invoke-WithBackendEnvironment([scriptblock]$Action) {
+    $allowedNames = @(
+        'DB_URL',
+        'DB_USERNAME',
+        'DB_PASSWORD',
+        'ADMIN_ACCOUNTS',
+        'ADMIN_API_TOKEN',
+        'RAG_AI_ELASTICSEARCH_URL',
+        'RAG_AI_ELASTICSEARCH_USERNAME',
+        'RAG_AI_ELASTICSEARCH_PASSWORD',
+        'RAG_AI_KNOWLEDGE_INDEX',
+        'RAG_AI_EMBEDDING_BASE_URL',
+        'RAG_AI_EMBEDDING_API_KEY',
+        'RAG_AI_EMBEDDING_MODEL',
+        'RAG_AI_EMBEDDING_DIMENSION',
+        'RAG_AI_CHAT_BASE_URL',
+        'RAG_AI_CHAT_API_KEY',
+        'RAG_AI_CHAT_MODEL',
+        'RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE',
+        'RAG_QA_TOP_K',
+        'RAG_QA_MIN_SCORE',
+        'RAG_QA_MAX_QUOTE_CHARS',
+        'RAG_QA_MAX_CONTEXT_CHARS',
+        'RAG_QA_SESSION_DAYS',
+        'RAG_QA_SEQUENCE_RETRIES',
+        'RAG_QA_STALE_AFTER',
+        'LOCAL_KNOWLEDGE_IMPORT_ENABLED',
+        'LOCAL_KNOWLEDGE_DATA_DIR',
+        'SPRING_DATASOURCE_PASSWORD',
+        'SPRING_FLYWAY_PASSWORD'
+    )
+    $values = @{}
+    foreach ($name in $allowedNames) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if ($null -ne $value) {
+            $values[$name] = $value
+        }
+    }
+    $databasePassword = [Environment]::GetEnvironmentVariable(
+        'DB_PASSWORD', 'Process')
+    if ($null -ne $databasePassword) {
+        $values.SPRING_DATASOURCE_PASSWORD = $databasePassword
+        $values.SPRING_FLYWAY_PASSWORD = $databasePassword
+    }
+    Invoke-WithScopedApplicationEnvironment `
+        -AllowedNames $allowedNames -Values $values -Action $Action
+}
 function Ensure-ElasticsearchConfigFiles(
     [string]$DistributionConfigDirectory,
     [string]$RuntimeConfigDirectory
@@ -321,19 +459,68 @@ function Get-PidRecordPath([string]$Name) {
 function Get-ProcessIdentity([int]$ProcessId) {
     $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if (-not $process) { return $null }
-    $cimProcess = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
-    if (-not $cimProcess -or [string]::IsNullOrWhiteSpace($cimProcess.ExecutablePath) -or
-        [string]::IsNullOrWhiteSpace($cimProcess.CommandLine)) {
-        throw "Cannot verify process identity for PID $ProcessId."
-    }
-    return [pscustomobject]@{
-        Pid = $ProcessId
-        ExecutablePath = [IO.Path]::GetFullPath($cimProcess.ExecutablePath)
-        CommandLine = [string]$cimProcess.CommandLine
-        StartedAtUtc = $process.StartTime.ToUniversalTime().ToString('o')
+    $processHandle = $null
+    try {
+        $processHandle = $process.SafeHandle
+        if (-not $processHandle -or $processHandle.IsInvalid -or
+            $processHandle.IsClosed) {
+            throw "Cannot acquire a stable process handle for PID $ProcessId."
+        }
+        $cimProcess = Get-CimInstance -ClassName Win32_Process `
+            -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+        if (-not $cimProcess -or
+            [string]::IsNullOrWhiteSpace($cimProcess.ExecutablePath) -or
+            [string]::IsNullOrWhiteSpace($cimProcess.CommandLine)) {
+            throw "Cannot verify process identity for PID $ProcessId."
+        }
+        return [pscustomobject]@{
+            Pid = $ProcessId
+            Process = $process
+            ProcessHandle = $processHandle
+            ExecutablePath = [IO.Path]::GetFullPath($cimProcess.ExecutablePath)
+            CommandLine = [string]$cimProcess.CommandLine
+            StartedAtUtc = $process.StartTime.ToUniversalTime().ToString('o')
+        }
+    } catch {
+        if ($processHandle -and -not $processHandle.IsClosed) {
+            $processHandle.Dispose()
+        }
+        $process.Dispose()
+        throw
     }
 }
 
+function Close-ProcessIdentity([object]$Identity) {
+    if (-not $Identity) { return }
+    if ($Identity.ProcessHandle -and -not $Identity.ProcessHandle.IsClosed) {
+        $Identity.ProcessHandle.Dispose()
+    }
+    if ($Identity.Process) {
+        $Identity.Process.Dispose()
+    }
+}
+
+function Stop-ValidatedProcessIdentity(
+    [object]$Identity,
+    [string]$Component
+) {
+    if (-not $Identity -or -not $Identity.Process -or
+        -not $Identity.ProcessHandle -or $Identity.ProcessHandle.IsInvalid -or
+        $Identity.ProcessHandle.IsClosed) {
+        throw "$Component validated process handle is missing or invalid."
+    }
+    $process = $Identity.Process
+    try {
+        $process.Refresh()
+        if ($process.HasExited) { return }
+        $process.Kill()
+        if (-not $process.WaitForExit(15000)) {
+            throw "Timed out stopping validated process $Component."
+        }
+    } finally {
+        Close-ProcessIdentity -Identity $Identity
+    }
+}
 function Test-CommandLineHasExactToken(
     [string]$CommandLine,
     [string]$Token
@@ -360,21 +547,27 @@ function Assert-ComponentProcessIdentity(
     [string]$Component
 ) {
     if (-not $Identity) { throw "$Component process identity is missing." }
-    $actualExecutable = [IO.Path]::GetFullPath([string]$Identity.ExecutablePath)
-    $expectedPath = [IO.Path]::GetFullPath($ExpectedExecutable)
-    if (-not $actualExecutable.Equals(
-        $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "$Component process executable mismatch: $actualExecutable"
-    }
-    foreach ($token in $RequiredCommandLineTokens) {
-        if (-not (Test-CommandLineHasExactToken `
-            -CommandLine ([string]$Identity.CommandLine) -Token $token)) {
-            throw "$Component process command line mismatch: missing exact token $token"
+    try {
+        $actualExecutable = [IO.Path]::GetFullPath(
+            [string]$Identity.ExecutablePath)
+        $expectedPath = [IO.Path]::GetFullPath($ExpectedExecutable)
+        if (-not $actualExecutable.Equals(
+            $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "$Component process executable mismatch: $actualExecutable"
         }
+        foreach ($token in $RequiredCommandLineTokens) {
+            if (-not (Test-CommandLineHasExactToken `
+                -CommandLine ([string]$Identity.CommandLine) -Token $token)) {
+                throw ("$Component process command line mismatch: " +
+                    "missing exact token $token")
+            }
+        }
+        return $Identity
+    } catch {
+        Close-ProcessIdentity -Identity $Identity
+        throw
     }
-    return $Identity
 }
-
 function Write-PidRecord(
     [string]$Name,
     [int]$ProcessId,
@@ -382,34 +575,42 @@ function Write-PidRecord(
     [string[]]$RequiredCommandLineTokens = @()
 ) {
     $identity = $null
-    $deadline = (Get-Date).AddSeconds(5)
-    do {
-        $identity = Get-ProcessIdentity -ProcessId $ProcessId
-        if (-not $identity) { Start-Sleep -Milliseconds 100 }
-    } while (-not $identity -and (Get-Date) -lt $deadline)
-    if (-not $identity) { throw "Cannot record $Name because PID $ProcessId exited during startup." }
-    if (-not [string]::IsNullOrWhiteSpace($ExpectedExecutable)) {
-        Assert-ComponentProcessIdentity -Identity $identity `
-            -ExpectedExecutable $ExpectedExecutable `
-            -RequiredCommandLineTokens $RequiredCommandLineTokens `
-            -Component $Name | Out-Null
-    } elseif ($identity.CommandLine.IndexOf(
-        $script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
-        throw ("Cannot record $Name because its command line does not contain " +
-            "this project root: $($identity.CommandLine)")
+    try {
+        $deadline = (Get-Date).AddSeconds(5)
+        do {
+            $identity = Get-ProcessIdentity -ProcessId $ProcessId
+            if (-not $identity) { Start-Sleep -Milliseconds 100 }
+        } while (-not $identity -and (Get-Date) -lt $deadline)
+        if (-not $identity) {
+            throw "Cannot record $Name because PID $ProcessId exited during startup."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ExpectedExecutable)) {
+            Assert-ComponentProcessIdentity -Identity $identity `
+                -ExpectedExecutable $ExpectedExecutable `
+                -RequiredCommandLineTokens $RequiredCommandLineTokens `
+                -Component $Name | Out-Null
+        } elseif ($identity.CommandLine.IndexOf(
+            $script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+            throw ("Cannot record $Name because its command line does not contain " +
+                "this project root: $($identity.CommandLine)")
+        }
+        $record = [ordered]@{
+            Pid = $identity.Pid
+            ExecutablePath = $identity.ExecutablePath
+            CommandLine = $identity.CommandLine
+            ProjectRoot = $script:ProjectRoot
+            StartedAtUtc = $identity.StartedAtUtc
+        }
+        $recordPath = Get-PidRecordPath -Name $Name
+        $record | ConvertTo-Json |
+            Set-Content -LiteralPath $recordPath -Encoding UTF8
+        return [pscustomobject]$record
+    } finally {
+        if ($identity) {
+            Close-ProcessIdentity -Identity $identity
+        }
     }
-    $record = [ordered]@{
-        Pid = $identity.Pid
-        ExecutablePath = $identity.ExecutablePath
-        CommandLine = $identity.CommandLine
-        ProjectRoot = $script:ProjectRoot
-        StartedAtUtc = $identity.StartedAtUtc
-    }
-    $recordPath = Get-PidRecordPath -Name $Name
-    $record | ConvertTo-Json | Set-Content -LiteralPath $recordPath -Encoding UTF8
-    return [pscustomobject]$record
 }
-
 function Read-PidRecord([string]$Name) {
     $recordPath = Get-PidRecordPath -Name $Name
     if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { return $null }
@@ -430,33 +631,51 @@ function Read-PidRecord([string]$Name) {
 function Assert-ProcessMatchesRecord([string]$Name, [object]$Record) {
     $identity = Get-ProcessIdentity -ProcessId ([int]$Record.Pid)
     if (-not $identity) { return $null }
-    $currentExecutable = [IO.Path]::GetFullPath($identity.ExecutablePath)
-    $recordedExecutable = [IO.Path]::GetFullPath([string]$Record.ExecutablePath)
-    $currentCommandLine = [string]$identity.CommandLine
-    $recordedProjectRoot = [IO.Path]::GetFullPath([string]$Record.ProjectRoot)
-    $recordedStartTime = [string]$Record.StartedAtUtc
-    $matches = $currentExecutable.Equals($recordedExecutable, [StringComparison]::OrdinalIgnoreCase) -and
-        $recordedProjectRoot.Equals($script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -and
-        $currentCommandLine.Equals([string]$Record.CommandLine, [StringComparison]::Ordinal) -and
-        ($currentCommandLine.IndexOf($script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
-        $identity.StartedAtUtc.Equals($recordedStartTime, [StringComparison]::Ordinal)
-    if (-not $matches) {
-        throw ("PID identity mismatch for $Name. Refusing to stop or replace " +
-            "PID $($Record.Pid).")
+    try {
+        $currentExecutable = [IO.Path]::GetFullPath($identity.ExecutablePath)
+        $recordedExecutable = [IO.Path]::GetFullPath(
+            [string]$Record.ExecutablePath)
+        $currentCommandLine = [string]$identity.CommandLine
+        $recordedProjectRoot = [IO.Path]::GetFullPath(
+            [string]$Record.ProjectRoot)
+        $recordedStartTime = [string]$Record.StartedAtUtc
+        $matches = $currentExecutable.Equals(
+            $recordedExecutable, [StringComparison]::OrdinalIgnoreCase) -and
+            $recordedProjectRoot.Equals(
+                $script:ProjectRoot, [StringComparison]::OrdinalIgnoreCase) -and
+            $currentCommandLine.Equals(
+                [string]$Record.CommandLine, [StringComparison]::Ordinal) -and
+            ($currentCommandLine.IndexOf(
+                $script:ProjectRoot,
+                [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+            $identity.StartedAtUtc.Equals(
+                $recordedStartTime, [StringComparison]::Ordinal)
+        if (-not $matches) {
+            throw ("PID identity mismatch for $Name. Refusing to stop or replace " +
+                "PID $($Record.Pid).")
+        }
+        return $identity
+    } catch {
+        Close-ProcessIdentity -Identity $identity
+        throw
     }
-    return $identity
 }
-
 function Test-TrackedProcess([string]$Name) {
     $record = Read-PidRecord -Name $Name
     if (-not $record) { return $false }
-    $identity = Assert-ProcessMatchesRecord -Name $Name -Record $record
-    if ($identity) { return $true }
-    $recordPath = Get-PidRecordPath -Name $Name
-    Remove-Item -LiteralPath $recordPath -Force
-    return $false
+    $identity = $null
+    try {
+        $identity = Assert-ProcessMatchesRecord -Name $Name -Record $record
+        if ($identity) { return $true }
+        $recordPath = Get-PidRecordPath -Name $Name
+        Remove-Item -LiteralPath $recordPath -Force
+        return $false
+    } finally {
+        if ($identity) {
+            Close-ProcessIdentity -Identity $identity
+        }
+    }
 }
-
 function Start-TrackedProcess(
     [string]$Name,
     [string]$FilePath,
@@ -574,11 +793,7 @@ function Stop-VerifiedProcess([string]$Name) {
         Write-Output "Removed stale PID metadata for $Name."
         return
     }
-    Stop-Process -Id ([int]$record.Pid) -ErrorAction Stop
-    $process = Get-Process -Id ([int]$record.Pid) -ErrorAction SilentlyContinue
-    if ($process -and -not $process.WaitForExit(15000)) {
-        throw "Timed out stopping verified process $Name."
-    }
+    Stop-ValidatedProcessIdentity -Identity $identity -Component $Name
     Remove-Item -LiteralPath $recordPath -Force
     Write-Output "Stopped $Name (PID $($record.Pid))."
 }

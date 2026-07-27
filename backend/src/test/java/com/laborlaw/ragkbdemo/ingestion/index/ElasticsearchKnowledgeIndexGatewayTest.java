@@ -59,7 +59,8 @@ class ElasticsearchKnowledgeIndexGatewayTest {
 
         gateway.initialize();
         gateway.stage(List.of(document(
-                "kb-v22-c0-a1b2c3d4e5f6", "INGESTING")));
+                "kb-v22-c0-a1b2c3d4e5f6", "INGESTING",
+                java.util.Collections.nCopies(2048, 0.1))));
         gateway.activate(List.of("kb-v22-c0-a1b2c3d4e5f6"));
         gateway.supersede(List.of("kb-v21-c0-f6e5d4c3b2a1"));
         gateway.delete(List.of("kb-v22-c0-a1b2c3d4e5f6"));
@@ -120,8 +121,9 @@ class ElasticsearchKnowledgeIndexGatewayTest {
         assertThat(staged.path("source_url").asText())
                 .isEqualTo("https://example.test/law");
         assertThat(staged.path("content").asText()).isEqualTo(SECRET_CONTENT);
-        assertThat(staged.path("content_vector").toString())
-                .isEqualTo("[0.1,0.2,0.3]");
+        assertThat(staged.path("content_vector")).hasSize(2048);
+        assertThat(staged.path("content_vector")).allSatisfy(
+                value -> assertThat(value.asDouble()).isEqualTo(0.1));
         assertThat(staged.path("authority_level").asInt()).isEqualTo(1);
         assertThat(staged.path("effective_from").asText())
                 .isEqualTo("2020-01-01");
@@ -185,6 +187,20 @@ class ElasticsearchKnowledgeIndexGatewayTest {
     }
 
     @Test
+    void stageRejectsWrongVectorDimensionBeforeSending() throws Exception {
+        startServer((exchange, requestNumber) ->
+                respond(exchange, 201, RESPONSE_BODY_MARKER));
+        ElasticsearchKnowledgeIndexGateway gateway = gateway(serverUrl(), 3);
+
+        assertThatThrownBy(() -> gateway.stage(List.of(document(
+                "wrong-dimension", "INGESTING", List.of(0.1, 0.2)))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("contentVector dimension must match the index dimension");
+        assertThat(requests).isEmpty();
+    }
+
+
+    @Test
     void formalDocumentRequiresIdentifierPositiveIdsContentAndVector() {
         assertThatThrownBy(() -> new KnowledgeIndexDocument(
                 " ", 11, 22, 33, "INGESTING", "CN", "title", "label",
@@ -206,6 +222,16 @@ class ElasticsearchKnowledgeIndexGatewayTest {
                 null, null, null, "content", null, 1, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("contentVector must not be empty");
+        assertThatThrownBy(() -> new KnowledgeIndexDocument(
+                "id", 11, 22, 33, "INGESTING", "CN", "title", "label",
+                null, null, null, "content",
+                List.of(0.1, Double.NaN), 1, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("contentVector values must be finite numbers");
+        assertThatThrownBy(() -> document(
+                "infinite", "INGESTING", List.of(0.1, Double.POSITIVE_INFINITY)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("contentVector values must be finite numbers");
     }
 
     @ParameterizedTest
@@ -419,6 +445,14 @@ class ElasticsearchKnowledgeIndexGatewayTest {
     }
 
     private KnowledgeIndexDocument document(String id, String status) {
+        return document(id, status, List.of(0.1, 0.2, 0.3));
+    }
+
+    private KnowledgeIndexDocument document(
+            String id,
+            String status,
+            List<Double> vector
+    ) {
         return new KnowledgeIndexDocument(
                 id,
                 11L,
@@ -432,7 +466,7 @@ class ElasticsearchKnowledgeIndexGatewayTest {
                 "第一条",
                 "https://example.test/law",
                 SECRET_CONTENT,
-                List.of(0.1, 0.2, 0.3),
+                vector,
                 1,
                 LocalDate.of(2020, 1, 1),
                 null);

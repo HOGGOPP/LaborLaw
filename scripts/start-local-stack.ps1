@@ -22,12 +22,39 @@ function Start-LocalBackend {
     $javaPath = [IO.Path]::GetFullPath($javaCommand.Source)
     $logDirectory = Ensure-LocalDirectory((Join-Path $script:LocalRoot 'logs/backend'))
 
-    Start-TrackedProcess -Name 'backend' -FilePath $javaPath -ArgumentList @(
-        '-jar', (Quote-CommandArgument $jars[0].FullName),
-        '--spring.flyway.enabled=true') `
-        -WorkingDirectory (Join-Path $script:ProjectRoot 'backend') `
-        -StandardOutputPath (Join-Path $logDirectory 'backend.out.log') `
-        -StandardErrorPath (Join-Path $logDirectory 'backend.err.log') | Out-Null
+    $backendArguments = @(
+        '-jar',
+        (Quote-CommandArgument $jars[0].FullName),
+        '--server.address=127.0.0.1',
+        '--server.port=8080',
+        "--spring.datasource.url=$env:DB_URL",
+        "--spring.datasource.username=$env:DB_USERNAME",
+        '--spring.sql.init.mode=never',
+        '--spring.flyway.enabled=true',
+        "--spring.flyway.url=$env:DB_URL",
+        "--spring.flyway.user=$env:DB_USERNAME",
+        '--spring.flyway.clean-disabled=true',
+        '--spring.flyway.baseline-on-migrate=false',
+        '--spring.flyway.out-of-order=false',
+        "--rag.ai.elasticsearch.url=$env:RAG_AI_ELASTICSEARCH_URL",
+        "--rag.ai.elasticsearch.knowledge-index=$env:RAG_AI_KNOWLEDGE_INDEX",
+        "--rag.ai.embedding.base-url=$env:RAG_AI_EMBEDDING_BASE_URL",
+        '--rag.ai.embedding.model=embedding-3',
+        '--rag.ai.embedding.dimension=2048',
+        "--rag.ai.chat.base-url=$env:RAG_AI_CHAT_BASE_URL",
+        '--rag.ai.chat.model=glm-4.7',
+        '--rag.ai.chat.structured-output-mode=JSON_OBJECT',
+        "--local.knowledge.import-enabled=$env:LOCAL_KNOWLEDGE_IMPORT_ENABLED",
+        (Quote-CommandArgument (
+            "--local.knowledge.data-dir=$env:LOCAL_KNOWLEDGE_DATA_DIR"))
+    )
+    Invoke-WithBackendEnvironment -Action {
+        Start-TrackedProcess -Name 'backend' -FilePath $javaPath `
+            -ArgumentList $backendArguments `
+            -WorkingDirectory (Join-Path $script:ProjectRoot 'backend') `
+            -StandardOutputPath (Join-Path $logDirectory 'backend.out.log') `
+            -StandardErrorPath (Join-Path $logDirectory 'backend.err.log') | Out-Null
+    }
     $response = Wait-HttpEndpoint -Uri $healthUri -TimeoutSeconds 120
     try { $health = $response.Content | ConvertFrom-Json }
     catch { throw 'Backend health endpoint returned invalid JSON.' }
@@ -68,9 +95,10 @@ function Start-LocalFrontend {
     Write-Output 'Started project-local frontend on 127.0.0.1:5173.'
 }
 
-Initialize-LocalRoot
 Import-LocalEnvironment -RejectPlaceholders
 Assert-ZhipuLocalContract
+Assert-LocalMutationTargets
+Initialize-LocalRoot
 $components = @(
     [pscustomobject]@{
         Name = 'mysql'

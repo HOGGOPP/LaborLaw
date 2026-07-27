@@ -74,7 +74,7 @@ class LegalDocumentIndexServiceTest {
                 new EsIndexService.LegalKnowledgeChunk(0, "第1条", null, List.of("contract"), "第1条 为了保护劳动者。"),
                 new EsIndexService.LegalKnowledgeChunk(1, null, null, List.of(), "第二段自然段。")
         ));
-        when(esIndexService.embedText(any())).thenReturn(List.of(0.1, 0.2, 0.3));
+        when(esIndexService.embedText(any())).thenReturn(List.of(0.1, 0.2));
         when(chunkMapper.insert(any(LegalChunk.class))).thenAnswer(invocation -> {
             LegalChunk chunk = invocation.getArgument(0);
             chunk.setId(chunk.getChunkIndex().longValue() + 10);
@@ -97,6 +97,44 @@ class LegalDocumentIndexServiceTest {
         assertThat(captor.getAllValues()).hasSize(2);
         assertThat(captor.getAllValues()).allSatisfy(chunk -> assertThat(chunk.getContentHash()).hasSize(64));
     }
+
+    @Test
+    void indexMarksChunkFailedInsteadOfTruncatingOversizedEmbedding() {
+        KnowledgeDocumentMapper knowledgeDocumentMapper = mock(KnowledgeDocumentMapper.class);
+        LegalDocumentMapper documentMapper = mock(LegalDocumentMapper.class);
+        LegalChunkMapper chunkMapper = mock(LegalChunkMapper.class);
+        EsIndexService esIndexService = mock(EsIndexService.class);
+        LegalDocumentIndexService service = new LegalDocumentIndexService(
+                knowledgeDocumentMapper, documentMapper, chunkMapper, esIndexService);
+
+        KnowledgeDocument document = new KnowledgeDocument();
+        document.setId(7L);
+        document.setPublicId("PUB-7");
+        document.setTitle("title");
+        document.setScopeText("content");
+        document.setStatus("PUBLISHED");
+        when(knowledgeDocumentMapper.selectById(7L)).thenReturn(document);
+        when(chunkMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(esIndexService.contentVectorDimension()).thenReturn(2);
+        when(esIndexService.splitLegalDocument(any())).thenReturn(List.of(
+                new EsIndexService.LegalKnowledgeChunk(
+                        0, null, null, List.of(), "content")));
+        when(esIndexService.embedText(any())).thenReturn(List.of(0.1, 0.2, 0.3));
+        when(chunkMapper.insert(any(LegalChunk.class))).thenAnswer(invocation -> {
+            LegalChunk chunk = invocation.getArgument(0);
+            chunk.setId(70L);
+            return 1;
+        });
+        when(chunkMapper.updateById(any(LegalChunk.class))).thenReturn(1);
+
+        LegalDocumentIndexResultVO result = service.index(7L);
+
+        assertThat(result.getIndexedCount()).isZero();
+        assertThat(result.getFailedCount()).isEqualTo(1);
+        assertThat(result.getStatus()).isEqualTo("index_failed");
+        verify(esIndexService, never()).indexDocument(any(), any(), any());
+    }
+
 
     @Test
     void indexRejectsDisabledDocument() {

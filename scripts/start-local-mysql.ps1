@@ -7,22 +7,16 @@ function Escape-MySqlLiteral([string]$Value) {
 function Invoke-MySqlStatement(
     [string]$ClientPath, [string]$UserName, [string]$Password,
     [string]$Sql, [string]$Database = '') {
-    $previousPassword = [Environment]::GetEnvironmentVariable('MYSQL_PWD', 'Process')
-    try {
-        if ([string]::IsNullOrEmpty($Password)) {
-            [Environment]::SetEnvironmentVariable('MYSQL_PWD', $null, 'Process')
-        } else {
-            [Environment]::SetEnvironmentVariable('MYSQL_PWD', $Password, 'Process')
-        }
-        $arguments = @('--protocol=TCP', '--host=127.0.0.1', '--port=3306',
-            "--user=$UserName", '--batch', '--skip-column-names', '--silent')
-        if (-not [string]::IsNullOrWhiteSpace($Database)) {
-            $arguments += "--database=$Database"
-        }
+    $arguments = @('--protocol=TCP', '--host=127.0.0.1', '--port=3306',
+        "--user=$UserName", '--batch', '--skip-column-names', '--silent')
+    if (-not [string]::IsNullOrWhiteSpace($Database)) {
+        $arguments += "--database=$Database"
+    }
+    Invoke-WithMySqlClientEnvironment -Password $Password -Action {
         $Sql | & $ClientPath $arguments 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "MySQL statement failed for local account $UserName." }
-    } finally {
-        [Environment]::SetEnvironmentVariable('MYSQL_PWD', $previousPassword, 'Process')
+        if ($LASTEXITCODE -ne 0) {
+            throw "MySQL statement failed for local account $UserName."
+        }
     }
 }
 function Wait-MySqlReady(
@@ -79,8 +73,9 @@ function Wait-MySqlAdministrativeReady(
     } while ((Get-Date) -lt $deadline)
     throw 'Timed out waiting for project-local MySQL administrative readiness.'
 }
-Initialize-LocalRoot
 Import-LocalEnvironment
+Assert-LocalDatabaseTarget
+Initialize-LocalRoot
 Normalize-ProcessPathEnvironment
 Assert-RequiredEnvironment -RejectPlaceholders -Names @('DB_USERNAME', 'DB_PASSWORD')
 Assert-AsciiMySqlPassword -Password $env:DB_PASSWORD | Out-Null
@@ -131,10 +126,12 @@ if ($newDataDirectory) {
     }
     $initializeOut = Assert-UnderLocalRoot((Join-Path $logDirectory 'initialize.out.log'))
     $initializeError = Assert-UnderLocalRoot((Join-Path $logDirectory 'initialize.err.log'))
-    $initializeProcess = Start-Process -FilePath $mysqld -ArgumentList @(
+    $initializeProcess = Invoke-WithMySqlServerEnvironment -Action {
+        Start-Process -FilePath $mysqld -ArgumentList @(
         "--defaults-file=$(Quote-CommandArgument $mysqlIni)", '--initialize-insecure') `
         -WorkingDirectory $mysqlDirectory -RedirectStandardOutput $initializeOut `
         -RedirectStandardError $initializeError -WindowStyle Hidden -Wait -PassThru
+    }
     if ($initializeProcess.ExitCode -ne 0) {
         throw ('MySQL initialization failed. Inspect the project-local logs ' + "under $logDirectory.")
     }
@@ -162,10 +159,12 @@ if ($startupMode -like 'Start*') {
         (Join-Path $logDirectory 'mysqld.out.log'))
     $standardError = Assert-UnderLocalRoot(
         (Join-Path $logDirectory 'mysqld.err.log'))
-    $launcher = Start-Process -FilePath $mysqld -ArgumentList @(
+    $launcher = Invoke-WithMySqlServerEnvironment -Action {
+        Start-Process -FilePath $mysqld -ArgumentList @(
         "--defaults-file=$(Quote-CommandArgument $mysqlIni)") `
         -WorkingDirectory $mysqlDirectory -RedirectStandardOutput $standardOutput `
         -RedirectStandardError $standardError -WindowStyle Hidden -PassThru
+    }
     $serverPid = 0
     try {
         $serverPid = Wait-MySqlServerPid -Path $serverPidPath -TimeoutSeconds 30
@@ -174,19 +173,28 @@ if ($startupMode -like 'Start*') {
             -RequiredCommandLineTokens @("--defaults-file=$mysqlIni") | Out-Null
     } catch {
         $startupError = $_
+        $cleanupErrors = [Collections.Generic.List[string]]::new()
         foreach ($candidate in @($serverPid, $launcher.Id) |
                 Where-Object { $_ -gt 0 } | Select-Object -Unique) {
             try {
                 $identity = Get-ProcessIdentity -ProcessId $candidate
                 if ($identity) {
-                    Assert-ComponentProcessIdentity -Identity $identity `
+                    $validatedIdentity = Assert-ComponentProcessIdentity `
+                        -Identity $identity `
                         -ExpectedExecutable $mysqld `
                         -RequiredCommandLineTokens @("--defaults-file=$mysqlIni") `
-                        -Component 'MySQL startup cleanup' | Out-Null
-                    Stop-Process -Id $candidate -ErrorAction Stop
+                        -Component 'MySQL startup cleanup'
+                    Stop-ValidatedProcessIdentity `
+                        -Identity $validatedIdentity `
+                        -Component 'MySQL startup cleanup'
                 }
             } catch {
+                $cleanupErrors.Add("PID ${candidate}: " + $_.Exception.Message)
             }
+        }
+        if ($cleanupErrors.Count -gt 0) {
+            throw ($startupError.Exception.Message + ' Cleanup failure(s): ' +
+                ($cleanupErrors -join '; '))
         }
         throw $startupError
     }

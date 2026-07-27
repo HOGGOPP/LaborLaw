@@ -1,5 +1,7 @@
 package com.laborlaw.ragkbdemo.ingestion.index;
 
+import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
+
 import java.time.LocalDate;
 import java.util.List;
 
@@ -31,10 +33,13 @@ public record KnowledgeIndexDocument(
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("content must not be blank");
         }
-        contentVector = List.copyOf(
-                contentVector == null ? List.of() : contentVector);
-        if (contentVector.isEmpty()) {
+        if (contentVector == null || contentVector.isEmpty()) {
             throw new IllegalArgumentException("contentVector must not be empty");
         }
+        if (!EmbeddingVectorValidator.hasOnlyFiniteValues(contentVector)) {
+            throw new IllegalArgumentException(
+                    "contentVector values must be finite numbers");
+        }
+        contentVector = List.copyOf(contentVector);
     }
 }

@@ -49,6 +49,14 @@ A successful terminal response is HTTP 200. New sessions include `sessionToken`;
 
 The disclaimer is fixed: `本回答仅供参考，不构成正式法律意见。` It is not a substitute for a lawyer, arbitration body, or court.
 
+## Client timeout behavior
+
+QA ask request timeout: 210 seconds. The frontend applies this only to
+`POST /api/qa/ask` because retrieval and provider generation can legitimately
+take longer than an ordinary API call. Default API request timeout remains 8 seconds
+for health, history, knowledge, and administrator requests; changing the ask
+timeout does not weaken those shorter failure bounds.
+
 ## Session token and retries
 
 The server creates a session token only with a new session and returns that issued secret once in the public response. It stores only a hash. Later responses do not repeat it: use the original `sessionId` plus `X-QA-Session-Token`.

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
 import com.laborlaw.ragkbdemo.exception.EsOperationException;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -361,10 +362,23 @@ public class EsIndexService {
             com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
             com.fasterxml.jackson.databind.JsonNode embeddings = root.path("data").path(0).path("embedding");
             if (!embeddings.isArray()) {
-                return List.of();
+                throw new IllegalArgumentException("embedding must be an array");
             }
             for (com.fasterxml.jackson.databind.JsonNode node : embeddings) {
-                vector.add(node.asDouble());
+                if (!node.isNumber()) {
+                    throw new IllegalArgumentException(
+                            "embedding values must be numeric");
+                }
+                double value = node.doubleValue();
+                if (!Double.isFinite(value)) {
+                    throw new IllegalArgumentException("embedding values must be finite");
+                }
+                vector.add(value);
+            }
+            if (!EmbeddingVectorValidator.hasExpectedDimension(
+                    vector, contentVectorDimension())) {
+                throw new IllegalArgumentException(
+                        "embedding dimension does not match the configured dimension");
             }
             return List.copyOf(vector);
         } catch (Exception ex) {

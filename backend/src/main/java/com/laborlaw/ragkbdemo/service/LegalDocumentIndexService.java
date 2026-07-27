@@ -8,6 +8,7 @@ import com.laborlaw.ragkbdemo.exception.ApiOperationException;
 import com.laborlaw.ragkbdemo.mapper.KnowledgeDocumentMapper;
 import com.laborlaw.ragkbdemo.mapper.LegalChunkMapper;
 import com.laborlaw.ragkbdemo.mapper.LegalDocumentMapper;
+import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import com.laborlaw.ragkbdemo.vo.LegalDocumentIndexResultVO;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -86,7 +87,7 @@ public class LegalDocumentIndexService {
             }
 
             try {
-                List<Double> vector = truncateVector(esIndexService.embedText(chunk.content()));
+                List<Double> vector = validateVector(esIndexService.embedText(chunk.content()));
                 String esDocId = String.valueOf(legalChunk.getId());
                 esIndexService.indexDocument(EsIndexService.DEFAULT_INDEX_NAME, esDocId, buildEsPayload(source, legalChunk, vector));
                 legalChunk.setEsDocId(esDocId);
@@ -263,15 +264,17 @@ public class LegalDocumentIndexService {
         }
     }
 
-    private List<Double> truncateVector(List<Double> vector) {
-        if (vector == null || vector.isEmpty()) {
-            return List.of();
+    private List<Double> validateVector(List<Double> vector) {
+        int expected = esIndexService.contentVectorDimension();
+        if (!EmbeddingVectorValidator.hasExpectedDimension(vector, expected)) {
+            throw new IllegalArgumentException(
+                    "embedding dimension does not match the index dimension");
         }
-        int maxDimension = esIndexService.contentVectorDimension();
-        if (vector.size() <= maxDimension) {
-            return List.copyOf(vector);
+        if (!EmbeddingVectorValidator.hasOnlyFiniteValues(vector)) {
+            throw new IllegalArgumentException(
+                    "embedding values must be finite numbers");
         }
-        return List.copyOf(vector.subList(0, maxDimension));
+        return List.copyOf(vector);
     }
 
     private String sha256(String content) {

@@ -159,14 +159,84 @@ Assert-Contains $common 'record\.StartedAtUtc' `
     'Shutdown verification must compare process start time to prevent PID reuse.'
 Assert-Contains $common 'Refusing to stop' `
     'Shutdown must refuse identity mismatches.'
+Assert-Contains $common 'Process\s*=\s*\$process' `
+    'Verified process identity must retain the validated process handle.'
+Assert-Contains $common '\$processHandle\s*=\s*\$process\.SafeHandle' `
+    'Verified process identity must eagerly acquire the native process handle.'
+Assert-Contains $common 'ProcessHandle\s*=\s*\$processHandle' `
+    'Verified process identity must retain the acquired native process handle.'
+Assert-Contains $common 'function\s+Stop-ValidatedProcessIdentity' `
+    'Shutdown must stop through a retained validated process handle.'
+Assert-Contains $common '(?s)function\s+Stop-VerifiedProcess.+Stop-ValidatedProcessIdentity' `
+    'Tracked shutdown must use the validated process identity handle.'
+Assert-Contains $common 'function\s+Invoke-WithScopedApplicationEnvironment' `
+    'Common helpers must provide an exact managed-environment scope.'
+Assert-Contains $common 'function\s+Invoke-WithMySqlServerEnvironment' `
+    'MySQL server launch must have a component-specific environment scope.'
+Assert-Contains $common 'function\s+Invoke-WithMySqlClientEnvironment' `
+    'MySQL client launch must have a component-specific environment scope.'
+Assert-Contains $common '(?s)Invoke-WithElasticsearchEnvironment.+Invoke-WithScopedApplicationEnvironment' `
+    'Elasticsearch launch must scrub unrelated application secrets.'
+Assert-Contains $common 'function\s+Invoke-WithBackendEnvironment' `
+    'Backend launch must have an exact environment allowlist wrapper.'
+Assert-Contains $common 'SPRING_\|SERVER_\|JAVA_TOOL_OPTIONS' `
+    'Backend environment scoping must scrub Spring and JVM override channels.'
+
 if ($common -match '(?i)\[int\]\$Pid\b') {
     throw 'PowerShell helpers must not shadow the read-only automatic $PID variable.'
 }
+Assert-Contains $common 'function\s+Assert-LocalDatabaseTarget' `
+    'Common helpers must guard the exact local database target.'
+Assert-Contains $common 'function\s+Assert-LocalElasticsearchTarget' `
+    'Common helpers must guard the exact local Elasticsearch target and index.'
+Assert-Contains $common 'function\s+Assert-LocalMutationTargets' `
+    'Common helpers must compose all local mutation target guards.'
+
 
 Assert-Contains $common 'function\s+Write-Utf8NoBomFile' `
     'The common script must provide a BOM-free UTF-8 writer.'
 
 . (Join-Path $projectRoot 'scripts/local-stack-common.ps1')
+
+$script:validatedHandleKilled = $false
+$script:validatedIdentityDisposeCount = 0
+$fakeValidatedProcess = [pscustomobject]@{ HasExited = $false }
+$fakeValidatedProcess | Add-Member -MemberType ScriptMethod `
+    -Name Refresh -Value { }
+$fakeValidatedProcess | Add-Member -MemberType ScriptMethod `
+    -Name Kill -Value {
+        $script:validatedHandleKilled = $true
+        $this.HasExited = $true
+    }
+$fakeValidatedProcess | Add-Member -MemberType ScriptMethod `
+    -Name WaitForExit -Value { param([int]$TimeoutMilliseconds); return $true }
+$fakeValidatedProcess | Add-Member -MemberType ScriptMethod `
+    -Name Dispose -Value { $script:validatedIdentityDisposeCount++ }
+$validatedHandleIdentity = [pscustomobject]@{
+    Pid = 4242
+    Process = $fakeValidatedProcess
+    ProcessHandle = [pscustomobject]@{
+        IsInvalid = $false
+        IsClosed = $false
+    }
+}
+$validatedHandleIdentity.ProcessHandle | Add-Member -MemberType ScriptMethod `
+    -Name Dispose -Value {
+        $script:validatedIdentityDisposeCount++
+        $this.IsClosed = $true
+    }
+Stop-ValidatedProcessIdentity -Identity $validatedHandleIdentity `
+    -Component 'contract fake process'
+if (-not $script:validatedHandleKilled) {
+    throw 'Validated process stop did not use the retained process handle.'
+}
+if (-not $fakeValidatedProcess.HasExited) {
+    throw 'Validated process stop did not wait for the retained process handle.'
+}
+if ($script:validatedIdentityDisposeCount -ne 2) {
+    throw 'Validated process stop did not dispose its retained process identity.'
+}
+
 
 Normalize-ProcessPathEnvironment
 $normalizedPathKeys = @(
@@ -259,8 +329,174 @@ try {
 if (-not (Test-HttpStatusAccepted -ActualStatusCode 200 -ExpectedStatusCode 200)) {
     throw 'HTTP 200 was rejected by exact frontend readiness policy.'
 }
+
+$localTargetEnvironmentNames = @(
+    'DB_URL',
+    'RAG_AI_ELASTICSEARCH_URL',
+    'RAG_AI_KNOWLEDGE_INDEX'
+)
+$originalLocalTargetEnvironment = @{}
+foreach ($name in $localTargetEnvironmentNames) {
+    $originalLocalTargetEnvironment[$name] =
+        [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+try {
+    [Environment]::SetEnvironmentVariable(
+        'DB_URL',
+        'jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useSSL=false',
+        'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_ELASTICSEARCH_URL', 'http://127.0.0.1:9200', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_KNOWLEDGE_INDEX', 'legal_knowledge_index_v1', 'Process')
+    Assert-LocalMutationTargets
+
+    foreach ($unsafeDatabaseUrl in @(
+        'jdbc:mysql://localhost:3306/legal_contract_assistant',
+        'jdbc:mysql://127.0.0.1:3307/legal_contract_assistant',
+        'jdbc:mysql://127.0.0.1:3306/other_database'
+    )) {
+        [Environment]::SetEnvironmentVariable(
+            'DB_URL', $unsafeDatabaseUrl, 'Process')
+        Assert-ThrowsLike -Action {
+            Assert-LocalDatabaseTarget
+        } -ExpectedMessage 'DB_URL must target 127.0.0.1:3306/legal_contract_assistant.' `
+            -FailureMessage "Accepted unsafe local DB_URL: $unsafeDatabaseUrl"
+    }
+    [Environment]::SetEnvironmentVariable(
+        'DB_URL',
+        'jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useSSL=false',
+        'Process')
+
+    foreach ($unsafeElasticsearchUrl in @(
+        'http://localhost:9200',
+        'http://127.0.0.1:9201',
+        'http://127.0.0.1:9200/proxy'
+    )) {
+        [Environment]::SetEnvironmentVariable(
+            'RAG_AI_ELASTICSEARCH_URL', $unsafeElasticsearchUrl, 'Process')
+        Assert-ThrowsLike -Action {
+            Assert-LocalElasticsearchTarget
+        } -ExpectedMessage 'RAG_AI_ELASTICSEARCH_URL must be http://127.0.0.1:9200.' `
+            -FailureMessage "Accepted unsafe local Elasticsearch URL: $unsafeElasticsearchUrl"
+    }
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_ELASTICSEARCH_URL', 'http://127.0.0.1:9200', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_KNOWLEDGE_INDEX', 'other_index', 'Process')
+    Assert-ThrowsLike -Action {
+        Assert-LocalElasticsearchTarget
+    } -ExpectedMessage 'RAG_AI_KNOWLEDGE_INDEX must be legal_knowledge_index_v1.' `
+        -FailureMessage 'Accepted an unsafe local knowledge index.'
+} finally {
+    foreach ($name in $localTargetEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable(
+            $name, $originalLocalTargetEnvironment[$name], 'Process')
+    }
+}
+
 if (Test-HttpStatusAccepted -ActualStatusCode 204 -ExpectedStatusCode 200) {
     throw 'HTTP 204 was accepted by exact frontend readiness policy.'
+}
+$backendEnvironmentNames = @(
+    'DB_URL',
+    'DB_USERNAME',
+    'RAG_AI_ELASTICSEARCH_URL',
+    'RAG_AI_CHAT_MODEL',
+    'SPRING_DATASOURCE_URL',
+    'SPRING_FLYWAY_URL',
+    'SPRING_APPLICATION_JSON',
+    'SERVER_ADDRESS',
+    'JAVA_TOOL_OPTIONS',
+    '_JAVA_OPTIONS',
+    'JDK_JAVA_OPTIONS',
+    'SPRING_CREATED_DURING_TEST',
+    'LOCAL_STACK_CONTRACT_UNRELATED'
+)
+$originalBackendEnvironment = @{}
+foreach ($name in $backendEnvironmentNames) {
+    $originalBackendEnvironment[$name] =
+        [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+try {
+    [Environment]::SetEnvironmentVariable(
+        'DB_URL',
+        'jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useSSL=false',
+        'Process')
+    [Environment]::SetEnvironmentVariable(
+        'DB_USERNAME', 'laborlaw_app', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_ELASTICSEARCH_URL', 'http://127.0.0.1:9200', 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'RAG_AI_CHAT_MODEL', 'glm-4.7', 'Process')
+    foreach ($name in @(
+        'SPRING_DATASOURCE_URL',
+        'SPRING_FLYWAY_URL',
+        'SPRING_APPLICATION_JSON',
+        'SERVER_ADDRESS',
+        'JAVA_TOOL_OPTIONS',
+        '_JAVA_OPTIONS',
+        'JDK_JAVA_OPTIONS'
+    )) {
+        [Environment]::SetEnvironmentVariable(
+            $name, 'unsafe-inherited-override', 'Process')
+    }
+    [Environment]::SetEnvironmentVariable(
+        'SPRING_CREATED_DURING_TEST', $null, 'Process')
+    [Environment]::SetEnvironmentVariable(
+        'LOCAL_STACK_CONTRACT_UNRELATED', 'unrelated-value', 'Process')
+
+    $script:backendObservedEnvironment = @{}
+    Invoke-WithBackendEnvironment -Action {
+        foreach ($name in $backendEnvironmentNames) {
+            $script:backendObservedEnvironment[$name] =
+                [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        [Environment]::SetEnvironmentVariable(
+            'SPRING_CREATED_DURING_TEST', 'created-during-action', 'Process')
+    }
+
+    foreach ($name in @(
+        'SPRING_DATASOURCE_URL',
+        'SPRING_FLYWAY_URL',
+        'SPRING_APPLICATION_JSON',
+        'SERVER_ADDRESS',
+        'JAVA_TOOL_OPTIONS',
+        '_JAVA_OPTIONS',
+        'JDK_JAVA_OPTIONS'
+    )) {
+        if ($null -ne $script:backendObservedEnvironment[$name]) {
+            throw "Backend inherited a high-precedence override channel: $name"
+        }
+        if ([Environment]::GetEnvironmentVariable($name, 'Process') -ne
+            'unsafe-inherited-override') {
+            throw "Backend environment was not restored exactly: $name"
+        }
+    }
+    foreach ($expected in @{
+        DB_URL = 'jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useSSL=false'
+        DB_USERNAME = 'laborlaw_app'
+        RAG_AI_ELASTICSEARCH_URL = 'http://127.0.0.1:9200'
+        RAG_AI_CHAT_MODEL = 'glm-4.7'
+    }.GetEnumerator()) {
+        if ($script:backendObservedEnvironment[$expected.Key] -cne
+            $expected.Value) {
+            throw "Backend lost allowlisted environment value: $($expected.Key)"
+        }
+    }
+    if ($script:backendObservedEnvironment.LOCAL_STACK_CONTRACT_UNRELATED -ne
+        'unrelated-value') {
+        throw 'Backend scrubbed an unrelated environment value.'
+    }
+    if ($null -ne [Environment]::GetEnvironmentVariable(
+            'SPRING_CREATED_DURING_TEST', 'Process')) {
+        throw 'Backend environment did not remove a newly created Spring override.'
+    }
+} finally {
+    foreach ($name in $backendEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable(
+            $name, $originalBackendEnvironment[$name], 'Process')
+    }
 }
 if (-not (Test-HttpStatusAccepted -ActualStatusCode 204)) {
     throw 'Default dependency readiness stopped accepting successful 2xx responses.'
@@ -332,7 +568,11 @@ Assert-ThrowsLike -Action {
 } -ExpectedMessage 'Elasticsearch process command line mismatch:*' `
     -FailureMessage 'Elasticsearch identity without its bootstrap signature was accepted.'
 
-$esEnvironmentNames = @('ES_JAVA_HOME', 'ES_PATH_CONF', 'ES_JAVA_OPTS')
+$esEnvironmentNames = @(
+    'ES_JAVA_HOME', 'ES_PATH_CONF', 'ES_JAVA_OPTS',
+    'DB_PASSWORD', 'ADMIN_API_TOKEN', 'ZAI_API_KEY',
+    'RAG_AI_CHAT_API_KEY'
+)
 $originalEsEnvironment = @{}
 foreach ($name in $esEnvironmentNames) {
     $originalEsEnvironment[$name] =
@@ -341,7 +581,7 @@ foreach ($name in $esEnvironmentNames) {
 $managedEsJavaHome = Join-Path $expectedEsHome 'jdk'
 $childPowerShell = Join-Path $env:SystemRoot `
     'System32/WindowsPowerShell/v1.0/powershell.exe'
-$childEnvironmentCommand = '[Console]::Write(("{0}|{1}|{2}" -f $env:ES_JAVA_HOME, $env:ES_PATH_CONF, [Environment]::GetEnvironmentVariable("ES_JAVA_OPTS", "Process")))'
+$childEnvironmentCommand = '[Console]::Write(("{0}|{1}|{2}|{3}|{4}|{5}|{6}" -f $env:ES_JAVA_HOME, $env:ES_PATH_CONF, [Environment]::GetEnvironmentVariable("ES_JAVA_OPTS", "Process"), [string]::IsNullOrEmpty($env:DB_PASSWORD), [string]::IsNullOrEmpty($env:ADMIN_API_TOKEN), [string]::IsNullOrEmpty($env:ZAI_API_KEY), [string]::IsNullOrEmpty($env:RAG_AI_CHAT_API_KEY)))'
 $childEnvironmentEncoded = [Convert]::ToBase64String(
     [Text.Encoding]::Unicode.GetBytes($childEnvironmentCommand))
 try {
@@ -351,6 +591,10 @@ try {
         'ES_PATH_CONF', 'prior-config-path', 'Process')
     [Environment]::SetEnvironmentVariable(
         'ES_JAVA_OPTS', '-Xms9g -Xmx9g', 'Process')
+    foreach ($name in @('DB_PASSWORD', 'ADMIN_API_TOKEN', 'ZAI_API_KEY',
+            'RAG_AI_CHAT_API_KEY')) {
+        [Environment]::SetEnvironmentVariable($name, 'prior-sensitive', 'Process')
+    }
 
     $childEnvironment = Invoke-WithElasticsearchEnvironment `
         -JavaHome $managedEsJavaHome `
@@ -366,9 +610,13 @@ try {
                 'ES_PATH_CONF', 'mutated-config-path', 'Process')
             [Environment]::SetEnvironmentVariable(
                 'ES_JAVA_OPTS', '-Xms7g', 'Process')
+            foreach ($name in @('DB_PASSWORD', 'ADMIN_API_TOKEN', 'ZAI_API_KEY',
+                    'RAG_AI_CHAT_API_KEY')) {
+                [Environment]::SetEnvironmentVariable($name, 'mutated-sensitive', 'Process')
+            }
             return $result
         }
-    $expectedChildEnvironment = "$managedEsJavaHome|$expectedEsConfig|"
+    $expectedChildEnvironment = "$managedEsJavaHome|$expectedEsConfig||True|True|True|True"
     if (($childEnvironment -join '') -ne $expectedChildEnvironment) {
         throw "Managed Elasticsearch child environment mismatch: $childEnvironment"
     }
@@ -376,6 +624,10 @@ try {
         ES_JAVA_HOME = 'prior-java-home'
         ES_PATH_CONF = 'prior-config-path'
         ES_JAVA_OPTS = '-Xms9g -Xmx9g'
+        DB_PASSWORD = 'prior-sensitive'
+        ADMIN_API_TOKEN = 'prior-sensitive'
+        ZAI_API_KEY = 'prior-sensitive'
+        RAG_AI_CHAT_API_KEY = 'prior-sensitive'
     }
     foreach ($expected in $expectedPriorEsEnvironment.GetEnumerator()) {
         $actual = [Environment]::GetEnvironmentVariable(
@@ -415,6 +667,60 @@ try {
     }
 }
 
+
+$mysqlScopedNames = @(
+    'MYSQL_PWD', 'DB_PASSWORD', 'ADMIN_API_TOKEN',
+    'ZAI_API_KEY', 'RAG_AI_CHAT_API_KEY'
+)
+$originalMySqlScopedEnvironment = @{}
+foreach ($name in $mysqlScopedNames) {
+    $originalMySqlScopedEnvironment[$name] =
+        [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$mysqlChildCommand = '[Console]::Write(("{0}|{1}|{2}|{3}|{4}" -f [string]::IsNullOrEmpty($env:MYSQL_PWD), [string]::IsNullOrEmpty($env:DB_PASSWORD), [string]::IsNullOrEmpty($env:ADMIN_API_TOKEN), [string]::IsNullOrEmpty($env:ZAI_API_KEY), [string]::IsNullOrEmpty($env:RAG_AI_CHAT_API_KEY)))'
+$mysqlChildEncoded = [Convert]::ToBase64String(
+    [Text.Encoding]::Unicode.GetBytes($mysqlChildCommand))
+try {
+    foreach ($name in $mysqlScopedNames) {
+        [Environment]::SetEnvironmentVariable($name, 'mysql-prior', 'Process')
+    }
+    $mysqlServerChild = Invoke-WithMySqlServerEnvironment -Action {
+        $result = & $childPowerShell -NoProfile -EncodedCommand $mysqlChildEncoded
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Child PowerShell failed to inspect MySQL server environment.'
+        }
+        foreach ($name in $mysqlScopedNames) {
+            [Environment]::SetEnvironmentVariable($name, 'mutated', 'Process')
+        }
+        return $result
+    }
+    if (($mysqlServerChild -join '') -ne 'True|True|True|True|True') {
+        throw 'MySQL server child inherited an application secret.'
+    }
+    $mysqlClientChild = Invoke-WithMySqlClientEnvironment `
+        -Password 'contract-password' `
+        -Action {
+            $result = & $childPowerShell -NoProfile -EncodedCommand $mysqlChildEncoded
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Child PowerShell failed to inspect MySQL client environment.'
+            }
+            return $result
+        }
+    if (($mysqlClientChild -join '') -ne 'False|True|True|True|True') {
+        throw 'MySQL client child environment exceeded its exact allowlist.'
+    }
+    foreach ($name in $mysqlScopedNames) {
+        $actual = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if ($actual -cne 'mysql-prior') {
+            throw "MySQL scoped environment was not restored: $name"
+        }
+    }
+} finally {
+    foreach ($name in $mysqlScopedNames) {
+        [Environment]::SetEnvironmentVariable(
+            $name, $originalMySqlScopedEnvironment[$name], 'Process')
+    }
+}
 $esEnvironmentParameters = Get-CommandParameterNames `
     -RelativePath 'scripts/start-local-elasticsearch.ps1' `
     -CommandName 'Invoke-WithElasticsearchEnvironment'
@@ -650,7 +956,43 @@ if ($setup -match '\.partial-\$\(\[Guid\]') {
     throw 'Dependency setup must not abandon interrupted downloads under random names.'
 }
 
+Assert-Contains $setup 'function\s+Remove-InvalidDownload' `
+    'Dependency setup must remove invalid cached and partial downloads safely.'
+Assert-Contains $setup 'function\s+Receive-VerifiedDownload' `
+    'Dependency setup must validate cached downloads before reuse.'
+Assert-Contains $setup '\[int\]\$MaxAttempts\s*=\s*2' `
+    'Dependency setup must bound fresh verification attempts.'
+Assert-Contains $setup '(?s)function\s+Receive-VerifiedDownload.+Test-Path.+&\s*\$Validate.+catch.+Remove-InvalidDownload.+for\s*\(.+\$MaxAttempts' `
+    'Dependency setup must discard an invalid cache before bounded redownloads.'
+if ($setup.IndexOf(
+        'Receive-VerifiedDownload -Uri $mysqlUrl',
+        [StringComparison]::Ordinal) -lt 0) {
+    throw 'MySQL setup must use verification-aware recovery.'
+}
+Assert-Contains $setup 'function\s+Get-ElasticsearchChecksum' `
+    'Elasticsearch checksum parsing must be centralized and filename-aware.'
+Assert-Contains $setup 'function\s+Receive-VerifiedElasticsearchArchive' `
+    'Elasticsearch archive and checksum recovery must be coordinated.'
+Assert-Contains $setup '(?s)function\s+Receive-VerifiedElasticsearchArchive.+Remove-InvalidDownload\s+-Destination\s+\$ChecksumDestination.+Remove-InvalidDownload\s+-Destination\s+\$Destination' `
+    'An Elasticsearch digest mismatch must invalidate both cached files.'
+Assert-Contains $setup 'Receive-VerifiedElasticsearchArchive\s+-Uri\s+\$esUrl' `
+    'Dependency setup must use coordinated Elasticsearch recovery.'
+Assert-Contains $setup '(?s)function\s+Install-VerifiedArchive.+try\s*\{.+\}\s*finally\s*\{.+\[IO\.Directory\]::Delete\(\$safeStagingDirectory,\s*\$true\)' `
+    'Archive staging cleanup must be recursive and guaranteed by finally.'
+if ($setup -match '(?m)Remove-Item[^\r\n]*\$stagingDirectory') {
+    throw 'Archive staging cleanup must use the contained .NET directory API.'
+}
+Assert-Ordered $setup @(
+    'Receive-VerifiedDownload -Uri $mysqlUrl',
+    'Install-VerifiedArchive -ArchivePath $mysqlDownload'
+) 'The MySQL archive must be recovered and verified before installation.'
+
 $mysql = Read-ProjectFile 'scripts/start-local-mysql.ps1'
+Assert-Ordered $mysql @(
+    'Import-LocalEnvironment',
+    'Assert-LocalDatabaseTarget',
+    'Start-Process'
+) 'MySQL start must guard the exact database target before mutation.'
 foreach ($literal in @(
     'bind-address=127.0.0.1',
     'port=3306',
@@ -683,9 +1025,24 @@ Assert-Contains $mysql '(?s)Write-PidRecord\s+-Name\s+[''"" ]*mysql[''"" ]*\s+-P
 if ($mysql -match '(?s)Start-TrackedProcess\s+-Name\s+[''"" ]*mysql[''"" ]*') {
     throw 'MySQL startup must not record the transient launcher PID.'
 }
+Assert-Contains $mysql '(?s)Invoke-WithMySqlServerEnvironment.+Start-Process\s+-FilePath\s+\$mysqld' `
+    'Every mysqld launch must use the server-specific scrubbed environment.'
+Assert-Contains $mysql '(?s)Invoke-WithMySqlClientEnvironment.+&\s+\$ClientPath' `
+    'Every mysql client launch must use its password-only environment.'
+Assert-Contains $mysql 'cleanupErrors' `
+    'MySQL failed-start cleanup must surface cleanup failures.'
+Assert-Contains $mysql '(?s)MySQL startup cleanup.+Stop-ValidatedProcessIdentity' `
+    'MySQL cleanup must stop through the retained validated process handle.'
+
+
 
 
 $elasticsearch = Read-ProjectFile 'scripts/start-local-elasticsearch.ps1'
+Assert-Ordered $elasticsearch @(
+    'Import-LocalEnvironment',
+    'Assert-LocalElasticsearchTarget',
+    'Set-Content -LiteralPath $configurationPath'
+) 'Elasticsearch start must guard its exact target before mutation.'
 Assert-Contains $elasticsearch '\$elasticsearchJdk\s*=\s*Join-Path\s+\$elasticsearchHome\s+[''"]jdk[''"]' `
     'Elasticsearch bundled JDK path is not derived from the pinned install.'
 Assert-Contains $elasticsearch '\$elasticsearchJava\s*=\s*Join-Path\s+\$elasticsearchJdk\s+[''"]bin/java\.exe[''"]' `
@@ -701,8 +1058,8 @@ Assert-Contains $elasticsearch 'org\.elasticsearch\.server/org\.elasticsearch\.b
 if ($elasticsearch -match 'org\.elasticsearch\.launcher\.CliToolLauncher') {
     throw 'Elasticsearch PID identity must not require launcher-only tokens.'
 }
-Assert-Contains $elasticsearch '(?s)catch\s*\{.+\$serverPid.+Assert-ComponentProcessIdentity.+Stop-Process' `
-    'Elasticsearch failed-start cleanup must verify and stop the server PID.'
+Assert-Contains $elasticsearch '(?s)catch\s*\{.+\$serverPid.+Assert-ComponentProcessIdentity.+Stop-ValidatedProcessIdentity' `
+    'Elasticsearch cleanup must stop through the retained validated server handle.'
 Assert-Contains $elasticsearch '\$launcher\.Kill\(\)' `
     'Elasticsearch failed-start cleanup must use the captured launcher handle.'
 Assert-Contains $elasticsearch 'cleanupErrors' `
@@ -818,6 +1175,11 @@ if ($verifiedStopOffsets.Count -ne 4) {
     throw 'Every runtime rollback callback must use Stop-VerifiedProcess.'
 }
 $startStack = Read-ProjectFile 'scripts/start-local-stack.ps1'
+Assert-Ordered $startStack @(
+    'Import-LocalEnvironment -RejectPlaceholders',
+    'Assert-LocalMutationTargets',
+    '$components = @('
+) 'Full-stack start must guard all local mutation targets before launch.'
 Assert-Contains $startStack 'Import-LocalEnvironment\s+-RejectPlaceholders' `
     'Full-stack start must reject placeholder environment values before launch.'
 Assert-Contains $startStack 'Assert-ZhipuLocalContract' `
@@ -830,6 +1192,15 @@ Assert-Ordered $startStack @(
 ) 'Full-stack startup order is unsafe.'
 foreach ($literal in @(
     'spring.flyway.enabled=true',
+    '--server.address=127.0.0.1',
+    '--server.port=8080',
+    '--spring.datasource.url=$env:DB_URL',
+    '--spring.flyway.url=$env:DB_URL',
+    '--rag.ai.elasticsearch.url=$env:RAG_AI_ELASTICSEARCH_URL',
+    '--rag.ai.elasticsearch.knowledge-index=$env:RAG_AI_KNOWLEDGE_INDEX',
+    '--rag.ai.chat.model=glm-4.7',
+    '--rag.ai.embedding.model=embedding-3',
+    '--rag.ai.embedding.dimension=2048',
     'http://127.0.0.1:8080/api/health',
     'http://127.0.0.1:5173/'
 
@@ -837,6 +1208,11 @@ foreach ($literal in @(
     if ($startStack.IndexOf($literal, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
         throw "Full-stack start is missing required contract: $literal"
     }
+}
+Assert-Contains $startStack '(?s)Invoke-WithBackendEnvironment\s+-Action\s*\{.+Start-TrackedProcess' `
+    'Backend process launch must run inside its exact environment scope.'
+if ($startStack -match '--spring\.(?:datasource|flyway)\.password') {
+    throw 'Backend launch must not expose database passwords on the command line.'
 }
 
 $frontendEnvironmentNames = @(
@@ -960,6 +1336,11 @@ if ($waitHttpParameters -notcontains 'ExpectedStatusCode') {
     throw 'Frontend readiness does not require an explicit HTTP status.'
 }
 $import = Read-ProjectFile 'scripts/import-local-knowledge.ps1'
+Assert-Ordered $import @(
+    'Import-LocalEnvironment -RejectPlaceholders',
+    'Assert-LocalMutationTargets',
+    'Invoke-RestMethod'
+) 'Local import must guard all mutable targets before its POST.'
 Assert-Contains $import "Invoke-RestMethod\s+``?\s*\r?\n\s*-Method Post" `
     'Knowledge import must POST through Invoke-RestMethod.'
 Assert-Contains $import 'http://127\.0\.0\.1:8080/api/admin/local/knowledge/import' `
@@ -968,12 +1349,19 @@ Assert-Contains $import "'X-Admin-Token'\s*=\s*\`$env:ADMIN_API_TOKEN" `
     'Knowledge import must use the configured admin token header.'
 
 $verify = Read-ProjectFile 'scripts/verify-local-stack.ps1'
+Assert-Ordered $verify @(
+    'Import-LocalEnvironment -RejectPlaceholders',
+    'Assert-LocalMutationTargets',
+    '$health ='
+) 'Real verification must guard all mutable targets before checks or writes.'
 Assert-Contains $verify 'Import-LocalEnvironment\s+-RejectPlaceholders' `
     'Real verification must reject placeholder environment values.'
 Assert-Contains $verify 'Assert-ZhipuLocalContract' `
     'Real verification must enforce the exact local Zhipu contract.'
 Assert-Contains $verify 'http://127\.0\.0\.1:8080/api/health' `
     'Real verification must check backend health.'
+Assert-Contains $verify '(?s)function\s+Invoke-MySqlQuery.+Invoke-WithMySqlClientEnvironment' `
+    'Real verification MySQL queries must scrub unrelated application secrets.'
 Assert-Contains $verify 'http://127\.0\.0\.1:8080/api/ai/ping' `
     'Real verification must check the AI dependencies.'
 foreach ($dependency in @('elasticsearch', 'embedding', 'chat')) {
@@ -1040,6 +1428,12 @@ Assert-Contains $verify '\$question\s*=' `
     'Real verification must define the agreed real labor-law question.'
 Assert-Contains $verify 'clientRequestId' `
     'Real verification must preserve one idempotency key.'
+Assert-Contains $verify 'function\s+ConvertTo-Utf8JsonBody' `
+    'Real verification must define an explicit UTF-8 JSON encoder.'
+Assert-Contains $verify '\[Text\.Encoding\]::UTF8\.GetBytes' `
+    'Real verification must send non-ASCII QA text as UTF-8 bytes.'
+Assert-Contains $verify 'Body\s*=\s*ConvertTo-Utf8JsonBody\s+-Value\s+\$askPayload' `
+    'QA ask and polling must use the explicit UTF-8 request body.'
 Assert-Contains $verify '\.AddMinutes\(' `
     'QA polling must have a bounded deadline.'
 Assert-Contains $verify "'GENERATING'" `
@@ -1062,6 +1456,14 @@ if ($verify -match '(?i)(Set-Content|Add-Content|Out-File|Export-Clixml)') {
 if ($verify -match '(?i)Write-(?:Output|Host)[^\r\n]*(?:sessionToken|session-token)') {
     throw 'Real verification must not output the issued QA session token.'
 }
+Assert-Contains $verify 'ai_generation_run' `
+    'Real verification must inspect the persisted generation run.'
+Assert-Contains $verify 'model_name' `
+    'Real verification must read the actual persisted chat model.'
+Assert-Contains $verify "-cne\s+'glm-4\.7'" `
+    'Real verification must require the exact glm-4.7 chat model.'
+Assert-Contains $verify 'QA chat model: glm-4\.7' `
+    'Real verification must report the non-secret model evidence.'
 
 $stop = Read-ProjectFile 'scripts/stop-local-stack.ps1'
 Assert-Ordered $stop @(
@@ -1100,6 +1502,16 @@ if ($allScripts -match '(?i)(gho_[A-Za-z0-9]+|sk-[A-Za-z0-9]{8,})') {
 }
 
 $readme = Read-ProjectFile 'README.md'
+if ($readme -match '(?i)\b[A-Z]:\\LaborLawAI\b') {
+    throw 'README commands must be repository-relative, not tied to one drive.'
+}
+Assert-Contains $readme 'mvn\s+-f\s+\.\\backend\\pom\.xml' `
+    'README must anchor repository-relative commands at the clone root.'
+Assert-Contains $readme 'Only the two exact origins above are accepted\.' `
+    'README must describe the exact loopback-only CORS allowlist.'
+Assert-Contains $readme 'Access-Control-Allow-Methods:\s*GET,POST,PUT,DELETE,PATCH,OPTIONS,HEAD' `
+    'README CORS example must list the backend PATCH and HEAD methods.'
+
 foreach ($command in @(
     'notepad .local/dev.env.ps1',
     '.\scripts\setup-local-deps.ps1',
@@ -1152,6 +1564,16 @@ Assert-Contains $mysqlSetup 'MYSQL_PWD' `
 
 Assert-Contains $mysqlSetup 'mysql-server\.pid' `
     'MySQL setup must document actual server-PID tracking.'
+if ($mysqlSetup -match 'jdbc:mysql://localhost') {
+    throw 'MySQL setup must use the exact 127.0.0.1 loopback database target.'
+}
+$localApplicationExample =
+    Read-ProjectFile 'backend/src/main/resources/application-local.example.yml'
+Assert-Contains $localApplicationExample 'jdbc:mysql://127\.0\.0\.1:3306/legal_contract_assistant' `
+    'Local backend example must use the exact loopback database target.'
+if ($localApplicationExample -match 'jdbc:mysql://localhost') {
+    throw 'Local backend example retains the ambiguous localhost database target.'
+}
 
 $qaApi = Read-ProjectFile 'docs/qa-ask-api.md'
 foreach ($term in @(
@@ -1173,5 +1595,158 @@ Assert-Contains $frontendEnvironment '(?m)^VITE_API_BASE_URL=http://127\.0\.0\.1
     'Frontend environment example must target the fixed loopback backend.'
 Assert-Contains $frontendEnvironment '(?m)^VITE_ADMIN_API_TOKEN=replace-with-local-admin-token$' `
     'Frontend environment example must retain a non-secret admin-token placeholder.'
+Assert-Contains $qaApi 'QA ask request timeout:\s*210 seconds' `
+    'QA API docs must disclose the long-running ask timeout.'
+Assert-Contains $qaApi 'Default API request timeout remains 8 seconds' `
+    'QA API docs must distinguish the unchanged global request timeout.'
+
+
+$setupTokens = $null
+$setupErrors = $null
+$setupAst = [Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $projectRoot 'scripts/setup-local-deps.ps1'),
+    [ref]$setupTokens,
+    [ref]$setupErrors)
+if ($setupErrors.Count -gt 0) {
+    throw 'Cannot run dependency recovery semantics against invalid PowerShell.'
+}
+foreach ($functionName in @(
+    'Remove-InvalidDownload',
+    'Receive-VerifiedDownload',
+    'Get-ElasticsearchChecksum',
+    'Receive-VerifiedElasticsearchArchive'
+)) {
+    $definition = @($setupAst.FindAll({
+        param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq $functionName
+    }, $true))
+    if ($definition.Count -ne 1) {
+        throw "Dependency recovery helper is not uniquely defined: $functionName"
+    }
+    Invoke-Expression $definition[0].Extent.Text
+}
+
+$script:downloadContractRoot = [IO.Path]::GetFullPath((Join-Path `
+    $projectRoot ".local/contract-download-$([Guid]::NewGuid().ToString('N'))"))
+$localContractRoot = [IO.Path]::GetFullPath((Join-Path $projectRoot '.local'))
+if (-not $script:downloadContractRoot.StartsWith(
+    ($localContractRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) +
+        [IO.Path]::DirectorySeparatorChar),
+    [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Dependency recovery test root escaped .local.'
+}
+[IO.Directory]::CreateDirectory($script:downloadContractRoot) | Out-Null
+function Assert-UnderLocalRoot([string]$Path) {
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    $rootPrefix = $script:downloadContractRoot.TrimEnd(
+        [IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    if (-not $fullPath.Equals($script:downloadContractRoot,
+            [StringComparison]::OrdinalIgnoreCase) -and
+        -not $fullPath.StartsWith($rootPrefix,
+            [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Dependency recovery test path escaped its root: $fullPath"
+    }
+    return $fullPath
+}
+$priorWarningPreference = $WarningPreference
+try {
+    $WarningPreference = 'SilentlyContinue'
+    $destination = Join-Path $script:downloadContractRoot 'archive.zip'
+    [IO.File]::WriteAllText($destination, 'cached-corrupt')
+    [IO.File]::WriteAllText("$destination.partial", 'stale-partial')
+    $script:downloadAttempts = 0
+    $script:stalePartialWasRemoved = $false
+    function Receive-Archive([string]$Uri, [string]$Destination) {
+        $script:downloadAttempts++
+        if ($script:downloadAttempts -eq 1) {
+            $script:stalePartialWasRemoved = -not [IO.File]::Exists(
+                "$Destination.partial")
+            [IO.File]::WriteAllText($Destination, 'fresh-corrupt')
+        } else {
+            [IO.File]::WriteAllText($Destination, 'verified')
+        }
+    }
+    $validator = {
+        param($candidate)
+        if ([IO.File]::ReadAllText($candidate) -ne 'verified') {
+            throw 'synthetic verification failure'
+        }
+    }
+    Receive-VerifiedDownload -Uri 'https://invalid.example/archive.zip' `
+        -Destination $destination -Validate $validator | Out-Null
+    if ($script:downloadAttempts -ne 2 -or
+        -not $script:stalePartialWasRemoved -or
+        [IO.File]::ReadAllText($destination) -ne 'verified') {
+        throw 'Invalid cache recovery did not perform one clean bounded retry.'
+    }
+
+    $alwaysBad = Join-Path $script:downloadContractRoot 'always-bad.zip'
+    $script:downloadAttempts = 0
+    function Receive-Archive([string]$Uri, [string]$Destination) {
+        $script:downloadAttempts++
+        [IO.File]::WriteAllText($Destination, 'corrupt')
+        [IO.File]::WriteAllText("$Destination.partial", 'partial')
+    }
+    Assert-ThrowsLike {
+        Receive-VerifiedDownload -Uri 'https://invalid.example/always-bad.zip' `
+            -Destination $alwaysBad -Validate $validator | Out-Null
+    } '*Download verification failed after 2 fresh attempt(s)*' `
+        'Dependency verification retries must be bounded.'
+    if ($script:downloadAttempts -ne 2 -or
+        [IO.File]::Exists($alwaysBad) -or
+        [IO.File]::Exists("$alwaysBad.partial")) {
+        throw 'Failed verified downloads must leave no corrupt complete/partial file.'
+    }
+    $esArchiveName = 'synthetic-elasticsearch.zip'
+    $esArchiveUri = 'https://invalid.example/synthetic-elasticsearch.zip'
+    $esChecksumUri = "$esArchiveUri.sha512"
+    $esArchiveDestination = Join-Path $script:downloadContractRoot $esArchiveName
+    $esChecksumDestination = "$esArchiveDestination.sha512"
+    [IO.File]::WriteAllText($esArchiveDestination, 'official-archive-bytes')
+    $actualSyntheticSha512 = (Get-FileHash -LiteralPath $esArchiveDestination `
+        -Algorithm SHA512).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText(
+        $esChecksumDestination,
+        (('0' * 128) + "  $esArchiveName"))
+    $script:esArchiveDownloads = 0
+    $script:esChecksumDownloads = 0
+    function Assert-ZipIntegrity([string]$ArchivePath) { }
+    function Receive-Archive([string]$Uri, [string]$Destination) {
+        if ($Uri -eq $esChecksumUri) {
+            $script:esChecksumDownloads++
+            [IO.File]::WriteAllText(
+                $Destination,
+                ($actualSyntheticSha512 + "  $esArchiveName"))
+            return
+        }
+        if ($Uri -eq $esArchiveUri) {
+            $script:esArchiveDownloads++
+            [IO.File]::WriteAllText($Destination, 'official-archive-bytes')
+            return
+        }
+        throw "Unexpected synthetic Elasticsearch URI: $Uri"
+    }
+    Receive-VerifiedElasticsearchArchive `
+        -Uri $esArchiveUri `
+        -Destination $esArchiveDestination `
+        -ChecksumUri $esChecksumUri `
+        -ChecksumDestination $esChecksumDestination `
+        -ArchiveName $esArchiveName | Out-Null
+    $recoveredChecksum = Get-ElasticsearchChecksum `
+        -ChecksumPath $esChecksumDestination `
+        -ArchiveName $esArchiveName
+    if ($script:esChecksumDownloads -ne 1 -or
+        $script:esArchiveDownloads -ne 2 -or
+        $recoveredChecksum -cne $actualSyntheticSha512) {
+        throw ('A valid-looking wrong Elasticsearch checksum was not refreshed ' +
+            'together with its archive.')
+    }
+} finally {
+    $WarningPreference = $priorWarningPreference
+    if ([IO.Directory]::Exists($script:downloadContractRoot)) {
+        [IO.Directory]::Delete($script:downloadContractRoot, $true)
+    }
+}
 
 Write-Output 'Local stack contract checks passed.'

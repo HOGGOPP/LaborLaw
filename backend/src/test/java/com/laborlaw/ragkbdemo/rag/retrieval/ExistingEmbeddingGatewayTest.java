@@ -14,13 +14,16 @@ import static org.mockito.Mockito.when;
 class ExistingEmbeddingGatewayTest {
 
     @Test
-    void truncatesLongVectorsToIndexDimension() {
+    void rejectsVectorsLongerThanIndexDimension() {
         EsIndexService esIndexService = mock(EsIndexService.class);
         when(esIndexService.contentVectorDimension()).thenReturn(2);
         when(esIndexService.embedText("工资问题")).thenReturn(List.of(0.1, 0.2, 0.3));
         ExistingEmbeddingGateway gateway = new ExistingEmbeddingGateway(esIndexService);
 
-        assertThat(gateway.embed("工资问题")).containsExactly(0.1, 0.2);
+        assertThatThrownBy(() -> gateway.embed("工资问题"))
+                .isInstanceOf(RagRetrievalException.class)
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("EMBEDDING_DIMENSION_MISMATCH");
     }
 
     @Test
@@ -35,6 +38,21 @@ class ExistingEmbeddingGatewayTest {
                 .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
                 .isEqualTo("EMBEDDING_DIMENSION_MISMATCH");
     }
+    @Test
+    void rejectsNonFiniteVectorValues() {
+        EsIndexService esIndexService = mock(EsIndexService.class);
+        when(esIndexService.contentVectorDimension()).thenReturn(2);
+        when(esIndexService.embedText("question"))
+                .thenReturn(List.of(0.1, Double.NaN));
+        ExistingEmbeddingGateway gateway = new ExistingEmbeddingGateway(esIndexService);
+
+        assertThatThrownBy(() -> gateway.embed("question"))
+                .isInstanceOf(RagRetrievalException.class)
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("EMBEDDING_INVALID_VALUE");
+    }
+
+
 
     @Test
     void mapsRuntimeOutageToSafeCode() {

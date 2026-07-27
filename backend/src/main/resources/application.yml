@@ -1,11 +1,12 @@
 server:
   port: 8080
+  address: ${SERVER_ADDRESS:127.0.0.1}
 
 spring:
   application:
     name: legal-contract-assistant
   datasource:
-    url: ${DB_URL:jdbc:mysql://localhost:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -44,17 +45,17 @@ rag:
     stale-after: ${RAG_QA_STALE_AFTER:10m}
   ai:
     elasticsearch:
-      url: ${RAG_AI_ELASTICSEARCH_URL:http://localhost:9200}
+      url: ${RAG_AI_ELASTICSEARCH_URL:http://127.0.0.1:9200}
       username: ${RAG_AI_ELASTICSEARCH_USERNAME:}
       password: ${RAG_AI_ELASTICSEARCH_PASSWORD:}
       knowledge-index: ${RAG_AI_KNOWLEDGE_INDEX:legal_knowledge_index_v1}
     embedding:
-      base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://localhost:11434/v1}
+      base-url: ${RAG_AI_EMBEDDING_BASE_URL:http://127.0.0.1:11434/v1}
       api-key: ${RAG_AI_EMBEDDING_API_KEY:}
       model: ${RAG_AI_EMBEDDING_MODEL:qwen3-embedding:4b}
       dimension: ${RAG_AI_EMBEDDING_DIMENSION:2560}
     chat:
-      base-url: ${RAG_AI_CHAT_BASE_URL:http://localhost:11434/v1}
+      base-url: ${RAG_AI_CHAT_BASE_URL:http://127.0.0.1:11434/v1}
       api-key: ${RAG_AI_CHAT_API_KEY:}
       model: ${RAG_AI_CHAT_MODEL:qwen2.5:7b}
       structured-output-mode: ${RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE:JSON_SCHEMA}
