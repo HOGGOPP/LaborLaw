@@ -25,7 +25,7 @@ describe('askQuestion', () => {
       expect.objectContaining({ sessionId: '01K00000000000000000000000' }),
       {
         headers: { 'X-QA-Session-Token': 'secret-token' },
-        timeout: 210000
+        timeout: 240000
       })
   })
 
@@ -41,6 +41,6 @@ describe('askQuestion', () => {
       clientRequestId: 'request-1',
       question: '未签劳动合同怎么办？',
       jurisdictionCode: 'CN'
-    }, { timeout: 210000 })
+    }, { timeout: 240000 })
   })
 })

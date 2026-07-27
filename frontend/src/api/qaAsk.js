@@ -1,6 +1,6 @@
 import http from './http'
 
-const QA_REQUEST_TIMEOUT_MS = 210000
+const QA_REQUEST_TIMEOUT_MS = 240000
 
 export function askQuestion(payload, sessionToken) {
   const headers = payload.sessionId && sessionToken

@@ -691,11 +691,41 @@ function Start-TrackedProcess(
     $process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList `
         -WorkingDirectory $WorkingDirectory -RedirectStandardOutput $safeOutput `
         -RedirectStandardError $safeError -WindowStyle Hidden -PassThru
+    $startupIdentity = $null
     try {
+        $processHandle = $process.SafeHandle
+        if (-not $processHandle -or $processHandle.IsInvalid -or
+            $processHandle.IsClosed) {
+            throw "Cannot acquire a stable startup handle for $Name."
+        }
+        $startupIdentity = [pscustomobject]@{
+            Pid = $process.Id
+            Process = $process
+            ProcessHandle = $processHandle
+        }
         Write-PidRecord -Name $Name -ProcessId $process.Id | Out-Null
     } catch {
-        Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
-        throw
+        $recordingError = $_
+        $cleanupErrors = [Collections.Generic.List[string]]::new()
+        if ($startupIdentity) {
+            try {
+                Stop-ValidatedProcessIdentity -Identity $startupIdentity `
+                    -Component "$Name startup cleanup"
+            } catch {
+                $cleanupErrors.Add($_.Exception.Message)
+            }
+        } else {
+            try {
+                $process.Dispose()
+            } catch {
+                $cleanupErrors.Add($_.Exception.Message)
+            }
+        }
+        if ($cleanupErrors.Count -gt 0) {
+            throw ($recordingError.Exception.Message + ' Cleanup failure(s): ' +
+                ($cleanupErrors -join '; '))
+        }
+        throw $recordingError
     }
     return $process
 }

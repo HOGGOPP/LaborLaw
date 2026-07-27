@@ -169,6 +169,19 @@ Assert-Contains $common 'function\s+Stop-ValidatedProcessIdentity' `
     'Shutdown must stop through a retained validated process handle.'
 Assert-Contains $common '(?s)function\s+Stop-VerifiedProcess.+Stop-ValidatedProcessIdentity' `
     'Tracked shutdown must use the validated process identity handle.'
+Assert-Contains $common '(?s)function\s+Start-TrackedProcess.+\.SafeHandle.+Write-PidRecord' `
+    'Tracked startup must acquire a native handle before PID recording.'
+Assert-Contains $common '(?s)function\s+Start-TrackedProcess.+Stop-ValidatedProcessIdentity' `
+    'Tracked startup failure cleanup must stop through its retained identity.'
+$startTrackedDefinition = [regex]::Match(
+    $common,
+    '(?s)function\s+Start-TrackedProcess.+?(?=\r?\nfunction\s+Normalize-ProcessPathEnvironment)')
+if (-not $startTrackedDefinition.Success) {
+    throw 'Cannot isolate Start-TrackedProcess for cleanup safety checks.'
+}
+if ($startTrackedDefinition.Value -match '\bStop-Process\b') {
+    throw 'Tracked startup failure cleanup must not re-resolve a numeric PID.'
+}
 Assert-Contains $common 'function\s+Invoke-WithScopedApplicationEnvironment' `
     'Common helpers must provide an exact managed-environment scope.'
 Assert-Contains $common 'function\s+Invoke-WithMySqlServerEnvironment' `
@@ -235,6 +248,104 @@ if (-not $fakeValidatedProcess.HasExited) {
 }
 if ($script:validatedIdentityDisposeCount -ne 2) {
     throw 'Validated process stop did not dispose its retained process identity.'
+}
+& {
+    $testRoot = Ensure-LocalDirectory((Join-Path $script:LocalRoot (
+        "tests/start-tracked-$([Guid]::NewGuid().ToString('N'))")))
+    try {
+        $script:originalStartupProcessKilled = $false
+        $script:reusedPidProcessKilled = $false
+        $fakeHandle = [pscustomobject]@{
+            IsInvalid = $false
+            IsClosed = $false
+        }
+        $fakeHandle | Add-Member -MemberType ScriptMethod -Name Dispose -Value {
+            $this.IsClosed = $true
+        }
+        $fakeStartupProcess = [pscustomobject]@{
+            Id = 4242
+            HasExited = $false
+            SafeHandle = $fakeHandle
+        }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod -Name Kill -Value {
+            $script:originalStartupProcessKilled = $true
+            $this.HasExited = $true
+        }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod `
+            -Name WaitForExit -Value { param([int]$TimeoutMilliseconds); return $true }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+
+        function Start-Process { return $fakeStartupProcess }
+        function Write-PidRecord { throw 'synthetic PID recording failure' }
+        function Stop-Process {
+            param([int]$Id, [object]$ErrorAction)
+            $script:reusedPidProcessKilled = $true
+        }
+
+        Assert-ThrowsLike -Action {
+            Start-TrackedProcess -Name 'synthetic' -FilePath 'synthetic.exe' `
+                -ArgumentList @() -WorkingDirectory $testRoot `
+                -StandardOutputPath (Join-Path $testRoot 'out.log') `
+                -StandardErrorPath (Join-Path $testRoot 'err.log') | Out-Null
+        } -ExpectedMessage 'synthetic PID recording failure' `
+            -FailureMessage 'Tracked startup swallowed the PID recording failure.'
+        if (-not $script:originalStartupProcessKilled) {
+            throw 'Tracked startup did not kill the retained original process.'
+        }
+        if ($script:reusedPidProcessKilled) {
+            throw 'Tracked startup cleanup targeted a reused numeric PID.'
+        }
+    } finally {
+        $resolvedTestRoot = Assert-UnderLocalRoot $testRoot
+        if ([IO.Directory]::Exists($resolvedTestRoot)) {
+            [IO.Directory]::Delete($resolvedTestRoot, $true)
+        }
+    }
+}
+
+& {
+    $testRoot = Ensure-LocalDirectory((Join-Path $script:LocalRoot (
+        "tests/start-cleanup-error-$([Guid]::NewGuid().ToString('N'))")))
+    try {
+        $fakeHandle = [pscustomobject]@{
+            IsInvalid = $false
+            IsClosed = $false
+        }
+        $fakeHandle | Add-Member -MemberType ScriptMethod -Name Dispose -Value {
+            $this.IsClosed = $true
+        }
+        $fakeStartupProcess = [pscustomobject]@{
+            Id = 4343
+            HasExited = $false
+            SafeHandle = $fakeHandle
+        }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod -Name Refresh -Value { }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod -Name Kill -Value {
+            throw 'synthetic retained cleanup failure'
+        }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod `
+            -Name WaitForExit -Value { param([int]$TimeoutMilliseconds); return $true }
+        $fakeStartupProcess | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+
+        function Start-Process { return $fakeStartupProcess }
+        function Write-PidRecord { throw 'synthetic PID recording failure' }
+
+        Assert-ThrowsLike -Action {
+            Start-TrackedProcess -Name 'synthetic' -FilePath 'synthetic.exe' `
+                -ArgumentList @() -WorkingDirectory $testRoot `
+                -StandardOutputPath (Join-Path $testRoot 'out.log') `
+                -StandardErrorPath (Join-Path $testRoot 'err.log') | Out-Null
+        } -ExpectedMessage (
+            '*synthetic PID recording failure*Cleanup failure(s):*' +
+            'synthetic retained cleanup failure*') `
+            -FailureMessage 'Tracked startup did not surface both recording and cleanup errors.'
+    } finally {
+        $resolvedTestRoot = Assert-UnderLocalRoot $testRoot
+        if ([IO.Directory]::Exists($resolvedTestRoot)) {
+            [IO.Directory]::Delete($resolvedTestRoot, $true)
+        }
+    }
 }
 
 
@@ -1434,6 +1545,47 @@ Assert-Contains $verify '\[Text\.Encoding\]::UTF8\.GetBytes' `
     'Real verification must send non-ASCII QA text as UTF-8 bytes.'
 Assert-Contains $verify 'Body\s*=\s*ConvertTo-Utf8JsonBody\s+-Value\s+\$askPayload' `
     'QA ask and polling must use the explicit UTF-8 request body.'
+$diagnose = Read-ProjectFile 'scripts/diagnose-local-retrieval.ps1'
+Assert-Contains $diagnose 'function\s+ConvertTo-Utf8JsonBody' `
+    'Retrieval diagnostics must define an explicit UTF-8 JSON encoder.'
+Assert-Contains $diagnose '\[Text\.Encoding\]::UTF8\.GetBytes' `
+    'Retrieval diagnostics must encode non-ASCII JSON as UTF-8 bytes.'
+foreach ($payloadName in @('embeddingPayload', 'searchPayload')) {
+    Assert-Contains $diagnose (
+        'Body\s*=\s*ConvertTo-Utf8JsonBody\s+-Value\s+\$' + $payloadName) `
+        "Retrieval diagnostics must send $payloadName as explicit UTF-8 bytes."
+}
+if ($diagnose -match 'Body\s*=\s*\$(?:embeddingPayload|searchPayload)\b') {
+    throw 'Retrieval diagnostics still send a JSON string body.'
+}
+$diagnoseTokens = $null
+$diagnoseErrors = $null
+$diagnoseAst = [Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $projectRoot 'scripts/diagnose-local-retrieval.ps1'),
+    [ref]$diagnoseTokens,
+    [ref]$diagnoseErrors)
+if ($diagnoseErrors.Count -gt 0) {
+    throw 'Cannot inspect invalid retrieval diagnostics PowerShell.'
+}
+$utf8Definitions = @($diagnoseAst.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'ConvertTo-Utf8JsonBody'
+}, $true))
+if ($utf8Definitions.Count -ne 1) {
+    throw 'Retrieval diagnostics UTF-8 helper is not uniquely defined.'
+}
+Invoke-Expression $utf8Definitions[0].Extent.Text
+$utf8Probe = ConvertTo-Utf8JsonBody -Value @{
+    input = '中文劳动合同'
+}
+if ($utf8Probe -isnot [byte[]]) {
+    throw 'Retrieval diagnostics UTF-8 helper did not return one byte array.'
+}
+$utf8ProbeJson = [Text.Encoding]::UTF8.GetString($utf8Probe) | ConvertFrom-Json
+if ($utf8ProbeJson.input -cne '中文劳动合同') {
+    throw 'Retrieval diagnostics UTF-8 helper corrupted non-ASCII JSON.'
+}
 Assert-Contains $verify '\.AddMinutes\(' `
     'QA polling must have a bounded deadline.'
 Assert-Contains $verify "'GENERATING'" `
@@ -1595,7 +1747,7 @@ Assert-Contains $frontendEnvironment '(?m)^VITE_API_BASE_URL=http://127\.0\.0\.1
     'Frontend environment example must target the fixed loopback backend.'
 Assert-Contains $frontendEnvironment '(?m)^VITE_ADMIN_API_TOKEN=replace-with-local-admin-token$' `
     'Frontend environment example must retain a non-secret admin-token placeholder.'
-Assert-Contains $qaApi 'QA ask request timeout:\s*210 seconds' `
+Assert-Contains $qaApi 'QA ask request timeout:\s*240 seconds' `
     'QA API docs must disclose the long-running ask timeout.'
 Assert-Contains $qaApi 'Default API request timeout remains 8 seconds' `
     'QA API docs must distinguish the unchanged global request timeout.'

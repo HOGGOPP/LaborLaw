@@ -51,7 +51,7 @@ The disclaimer is fixed: `本回答仅供参考，不构成正式法律意见。
 
 ## Client timeout behavior
 
-QA ask request timeout: 210 seconds. The frontend applies this only to
+QA ask request timeout: 240 seconds. The frontend applies this only to
 `POST /api/qa/ask` because retrieval and provider generation can legitimately
 take longer than an ordinary API call. Default API request timeout remains 8 seconds
 for health, history, knowledge, and administrator requests; changing the ask

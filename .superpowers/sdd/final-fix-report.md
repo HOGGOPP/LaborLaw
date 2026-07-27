@@ -31,7 +31,7 @@ Code commits:
 - Made Flyway V1–V7 the sole canonical schema authority; archived `backend/db/init.sql` is explicitly noncanonical and no longer seeds a default administrator.
 - Added bounded, resumable, integrity-checked dependency recovery with recursive staging cleanup.
 - Added an output-safe local retrieval diagnostic that reports only status, dimension/count, score, and filter-count metadata.
-- Sent QA ask requests with an explicit 210-second per-call timeout while preserving the 8-second global API default.
+- Sent QA ask requests with an explicit 240-second per-call timeout while preserving the 8-second global API default.
 - Added a visible frontend local-contract review demo and loopback binding tests.
 - Made real verification send explicit UTF-8 request bytes and verify the persisted generation model is exactly `glm-4.7`.
 
@@ -66,6 +66,13 @@ The final validation used the newly packaged JAR and the new backend environment
 6. Final tracked shutdown stopped frontend, backend, Elasticsearch, and MySQL.
 7. Ports 3306, 9200, 8080, and 5173 were all closed afterward, with zero PID records remaining.
 
+## Final review follow-up
+
+- `Start-TrackedProcess` now acquires the launched process's native safe handle before PID recording. If recording fails, cleanup terminates only that retained process identity; it never resolves the numeric PID again. Recording and cleanup failures are surfaced together.
+- `diagnose-local-retrieval.ps1` now sends both embedding and Elasticsearch JSON bodies as explicit UTF-8 byte arrays. A semantic contract round-trips non-ASCII JSON.
+- The QA-only frontend timeout is 240 seconds; the global client timeout remains 8 seconds.
+- Fresh verification passed: the complete local-stack contract, all 10 PowerShell parsers, 14 focused frontend QA tests, and a real no-model start/HTTP-health/stop cycle. The three loopback HTTP endpoints returned 200 while running, then ports 3306, 9200, 8080, and 5173 closed with zero PID records.
+- This follow-up intentionally made no external embedding or `glm-4.7` request.
 ## Secret and ownership checks
 
 - Scanned 42 changed files without reading `.local`.

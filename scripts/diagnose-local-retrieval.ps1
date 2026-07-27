@@ -27,6 +27,15 @@ function Invoke-SafeJsonRequest(
     }
 }
 
+function ConvertTo-Utf8JsonBody(
+    [object]$Value,
+    [int]$Depth = 2
+) {
+    $json = $Value | ConvertTo-Json -Depth $Depth -Compress
+    Write-Output -NoEnumerate (
+        [Text.Encoding]::UTF8.GetBytes($json))
+}
+
 Import-LocalEnvironment -RejectPlaceholders
 Assert-ZhipuLocalContract
 Assert-LocalElasticsearchTarget
@@ -36,13 +45,13 @@ $embeddingPayload = @{
     model = 'embedding-3'
     input = $question
     dimensions = 2048
-} | ConvertTo-Json -Compress
+}
 $embeddingResult = Invoke-SafeJsonRequest -Name 'Embedding' -Parameters @{
     Uri = 'https://open.bigmodel.cn/api/paas/v4/embeddings'
     Method = 'Post'
     Headers = @{ Authorization = "Bearer $($env:ZAI_API_KEY)" }
     ContentType = 'application/json; charset=utf-8'
-    Body = $embeddingPayload
+    Body = ConvertTo-Utf8JsonBody -Value $embeddingPayload
     TimeoutSec = 180
 }
 $vector = @($embeddingResult.Data.data[0].embedding)
@@ -73,7 +82,7 @@ $searchPayload = @{
         'effective_to',
         'content'
     )
-} | ConvertTo-Json -Depth 6 -Compress
+}
 $searchHeaders = @{}
 if (-not [string]::IsNullOrWhiteSpace($env:RAG_AI_ELASTICSEARCH_USERNAME) -and
     -not [string]::IsNullOrWhiteSpace($env:RAG_AI_ELASTICSEARCH_PASSWORD)) {
@@ -90,7 +99,7 @@ $searchResult = Invoke-SafeJsonRequest -Name 'Elasticsearch' -Parameters @{
     Method = 'Post'
     Headers = $searchHeaders
     ContentType = 'application/json'
-    Body = $searchPayload
+    Body = ConvertTo-Utf8JsonBody -Value $searchPayload -Depth 6
     TimeoutSec = 30
 }
 
