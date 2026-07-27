@@ -1,14 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ElementPlus from 'element-plus'
 import QaHistoryView from './QaHistoryView.vue'
 import http from '../api/http'
 import * as qaHistory from '../api/qaHistory'
-import { loadQaSession, saveQaSession } from '../qa/sessionStore'
+import { archiveQaSession, loadQaSession, saveQaSession, startNewQaSession } from '../qa/sessionStore'
 
 const SESSION_ID = '01K00000000000000000000000'
+enableAutoUnmount(afterEach)
+
 const TOKEN = 'session-secret'
 
 const historyRow = {
@@ -94,9 +96,74 @@ describe('QaHistoryView', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-testid="qa-history-empty"]').text())
-      .toContain('当前标签页还没有问答会话')
+      .toContain('当前标签页还没有可读取的历史会话')
     expect(wrapper.text()).toContain('先到智能咨询提出一个具体问题')
     expect(request).not.toHaveBeenCalled()
+  })
+
+  it('loads an archived session after the user starts a new conversation', async () => {
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    startNewQaSession()
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockResolvedValue({
+      records: [historyRow], total: 1, current: 1, size: 10, pages: 1
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(loadQaSession()).toBeNull()
+    expect(qaHistory.getQaSessionHistory).toHaveBeenCalledWith(SESSION_ID, TOKEN, {
+      pageNo: 1,
+      pageSize: 10
+    })
+    expect(wrapper.text()).toContain(historyRow.question)
+  })
+
+  it('switches between archived session histories', async () => {
+    const olderSession = { sessionId: SESSION_ID, sessionToken: TOKEN }
+    const newerSession = { sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret' }
+    const newerRow = { ...historyRow, answerId: 'answer-new', question: 'newer session question' }
+    saveQaSession(olderSession)
+    startNewQaSession()
+    saveQaSession(newerSession)
+    startNewQaSession()
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockImplementation(sessionId => Promise.resolve({
+      records: [sessionId === newerSession.sessionId ? newerRow : historyRow],
+      total: 1, current: 1, size: 10, pages: 1
+    }))
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const sessionButtons = wrapper.findAll('[data-testid="qa-history-session"]')
+    expect(sessionButtons).toHaveLength(2)
+    expect(wrapper.text()).toContain(newerRow.question)
+    await sessionButtons[1].trigger('click')
+    await flushPromises()
+
+    expect(qaHistory.getQaSessionHistory).toHaveBeenLastCalledWith(SESSION_ID, TOKEN, {
+      pageNo: 1,
+      pageSize: 10
+    })
+    expect(wrapper.text()).toContain(historyRow.question)
+    expect(wrapper.text()).not.toContain(newerRow.question)
+  })
+
+  it('discovers a stale request archived while the history view is open', async () => {
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockResolvedValue({
+      records: [historyRow], total: 1, current: 1, size: 10, pages: 1
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    archiveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    await flushPromises()
+
+    expect(qaHistory.getQaSessionHistory).toHaveBeenCalledWith(SESSION_ID, TOKEN, {
+      pageNo: 1,
+      pageSize: 10
+    })
+    expect(wrapper.text()).toContain(historyRow.question)
   })
 
   it('loads and renders only the current session history', async () => {
@@ -126,6 +193,7 @@ describe('QaHistoryView', () => {
     expect(wrapper.text()).toContain('第八十二条')
     expect(wrapper.text()).toContain('2026')
     expect(wrapper.text()).not.toContain(TOKEN)
+    expect(wrapper.html()).not.toContain(TOKEN)
     expect(wrapper.text()).not.toContain('问题分类ID')
     expect(wrapper.text()).not.toContain('关键结论ID')
   })
@@ -167,7 +235,10 @@ describe('QaHistoryView', () => {
     await Promise.resolve()
 
     saveQaSession(sessionB)
-    wrapper.vm.retryHistory()
+    expect(qaHistory.getQaSessionHistory).toHaveBeenCalledTimes(2)
+    expect(qaHistory.getQaSessionHistory).toHaveBeenLastCalledWith(
+      sessionB.sessionId, sessionB.sessionToken, { pageNo: 1, pageSize: 10 }
+    )
     newer.resolve({ records: [newerRow], total: 1, current: 1, size: 10, pages: 1 })
     await flushPromises()
     older.resolve({ records: [historyRow], total: 1, current: 1, size: 10, pages: 1 })
@@ -181,7 +252,9 @@ describe('QaHistoryView', () => {
     const pending = deferred()
     const sessionB = { sessionId: '01KNEW00000000000000000000', sessionToken: 'new-secret' }
     saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
-    vi.spyOn(qaHistory, 'getQaSessionHistory').mockReturnValue(pending.promise)
+    vi.spyOn(qaHistory, 'getQaSessionHistory')
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ records: [], total: 0, current: 1, size: 10, pages: 0 })
     const wrapper = mountView()
     await Promise.resolve()
 
@@ -196,7 +269,9 @@ describe('QaHistoryView', () => {
   it('ignores an auth rejection after the history view unmounts', async () => {
     const pending = deferred()
     saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
-    vi.spyOn(qaHistory, 'getQaSessionHistory').mockReturnValue(pending.promise)
+    vi.spyOn(qaHistory, 'getQaSessionHistory')
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce({ records: [], total: 0, current: 1, size: 10, pages: 0 })
     const wrapper = mountView()
     await Promise.resolve()
 
@@ -267,6 +342,37 @@ describe('QaHistoryView', () => {
     expect(wrapper.findAll('[data-testid="qa-history-item"]')).toHaveLength(0)
   })
 
+  it.each([401, 403])('removes an expired archived session after a %i without clearing another valid session', async status => {
+    const expired = { sessionId: SESSION_ID, sessionToken: TOKEN }
+    const valid = {
+      sessionId: '01KNEW00000000000000000000',
+      sessionToken: 'new-secret'
+    }
+    const validRow = {
+      ...historyRow,
+      answerId: 'answer-valid',
+      question: 'valid session question'
+    }
+    saveQaSession(valid)
+    archiveQaSession(expired)
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockImplementation(sessionId => {
+      if (sessionId === expired.sessionId) {
+        return Promise.reject({ response: { status } })
+      }
+      return Promise.resolve({
+        records: [validRow], total: 1, current: 1, size: 10, pages: 1
+      })
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.findAll('[data-testid="qa-history-session"]')[0].trigger('click')
+    await flushPromises()
+
+    expect(loadQaSession()).toEqual(valid)
+    expect(wrapper.text()).toContain(validRow.question)
+    expect(wrapper.findAll('[data-testid="qa-history-session"]')).toHaveLength(1)
+  })
   it('shows retry guidance when history loading fails', async () => {
     saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
     vi.spyOn(qaHistory, 'getQaSessionHistory').mockRejectedValue(new Error('network down'))
