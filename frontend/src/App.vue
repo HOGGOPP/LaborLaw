@@ -106,7 +106,14 @@ onMounted(checkBackend)
           <el-input v-model="reviewText" type="textarea" :rows="12" resize="none" />
         </section>
         <section class="panel review-result">
-          <p class="eyebrow">审查结果</p>
+          <div
+            class="review-demo-notice"
+            data-testid="contract-review-demo"
+            role="status"
+          >
+            <strong>静态演示</strong><span>未连接合同审查后端</span>
+          </div>
+          <p class="eyebrow">静态演示结果</p>
           <h3>总体风险等级：中高</h3>
           <div class="risk-card">
             <el-tag type="danger">试用期风险</el-tag>

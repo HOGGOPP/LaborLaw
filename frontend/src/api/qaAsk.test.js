@@ -23,7 +23,10 @@ describe('askQuestion', () => {
 
     expect(mockedHttp.post).toHaveBeenCalledWith('/api/qa/ask',
       expect.objectContaining({ sessionId: '01K00000000000000000000000' }),
-      { headers: { 'X-QA-Session-Token': 'secret-token' } })
+      {
+        headers: { 'X-QA-Session-Token': 'secret-token' },
+        timeout: 210000
+      })
   })
 
   it('omits session credentials for a first question', async () => {
@@ -38,6 +41,6 @@ describe('askQuestion', () => {
       clientRequestId: 'request-1',
       question: '未签劳动合同怎么办？',
       jurisdictionCode: 'CN'
-    }, {})
+    }, { timeout: 210000 })
   })
 })

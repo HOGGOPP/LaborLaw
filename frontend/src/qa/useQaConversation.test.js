@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import http from '../api/http'
 import { clearQaSession, loadQaSession, saveQaSession } from './sessionStore'
 import { useQaConversation } from './useQaConversation'
 
@@ -73,6 +74,60 @@ describe('useQaConversation', () => {
     expect(api.askQuestion.mock.calls[0][0]).not.toHaveProperty('sessionId')
     expect(store.saveQaSession).toHaveBeenCalledWith({ sessionId: SESSION_ID, sessionToken: TOKEN })
     expect(conversation.state.phase).toBe('completed')
+  })
+
+  it('waits for a slow first response before retrying with the issued session', async () => {
+    const store = makeStore()
+    const post = vi.spyOn(http, 'post').mockImplementation(
+      (_url, _body, config = {}) => new Promise((resolve, reject) => {
+        setTimeout(() => {
+          if ((config.timeout ?? 8000) < 9000) {
+            reject({ code: 'ECONNABORTED' })
+            return
+          }
+          resolve(post.mock.calls.length === 1
+            ? {
+                status: 'COMPLETED',
+                sessionId: SESSION_ID,
+                sessionToken: TOKEN,
+                answerId: ANSWER_ID,
+                answer: completedAnswer(),
+                citations: []
+              }
+            : {
+                status: 'COMPLETED',
+                sessionId: SESSION_ID,
+                answerId: ANSWER_ID,
+                answer: completedAnswer(),
+                citations: []
+              })
+        }, 9000)
+      })
+    )
+    const createRequestId = sequentialRequestIds()
+    const conversation = useQaConversation({
+      sessionStore: store,
+      createRequestId
+    })
+
+    const firstRequest = conversation.submit('slow first question')
+    await vi.advanceTimersByTimeAsync(9000)
+    await firstRequest
+    const retry = conversation.retry()
+    await vi.advanceTimersByTimeAsync(9000)
+    await retry
+
+    expect(conversation.state.phase).toBe('completed')
+    expect(store.saveQaSession).toHaveBeenCalledWith({
+      sessionId: SESSION_ID,
+      sessionToken: TOKEN
+    })
+    expect(post.mock.calls[1][1].clientRequestId)
+      .toBe(post.mock.calls[0][1].clientRequestId)
+    expect(post.mock.calls[1][1].sessionId).toBe(SESSION_ID)
+    expect(post.mock.calls[1][2].headers)
+      .toEqual({ 'X-QA-Session-Token': TOKEN })
+    expect(createRequestId).toHaveBeenCalledTimes(1)
   })
 
   it('uses saved credentials for a follow-up', async () => {

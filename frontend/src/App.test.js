@@ -99,6 +99,20 @@ describe('App', () => {
     expect(unmounted).not.toHaveBeenCalled()
   })
 
+  it('labels contract review output as a disconnected static demonstration', async () => {
+    const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
+
+    await flushPromises()
+    wrapper.vm.activeView = 'review'
+    await wrapper.vm.$nextTick()
+
+    const notice = wrapper.get('[data-testid="contract-review-demo"]')
+    expect(notice.text()).toContain('静态演示')
+    expect(notice.text()).toContain('未连接合同审查后端')
+    expect(wrapper.text()).toContain('静态演示结果')
+  })
+
+
   it('opens the real knowledge document management page from the main navigation', async () => {
     const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
 
