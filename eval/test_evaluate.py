@@ -1,0 +1,39 @@
+import unittest
+
+from evaluate import retrieval_metrics, qa_metrics, check_citations, load_questions
+
+
+class EvalTests(unittest.TestCase):
+    def test_frozen_split(self):
+        cases = load_questions()
+        self.assertEqual(40, len(cases))
+        self.assertEqual(45, sum(len(c["expectedChunkIds"]) for c in cases))
+        self.assertEqual(12, sum(c["e2e"] for c in cases))
+        self.assertEqual(8, len({a["documentVersionId"] for c in cases for a in c["expectedArticles"]}))
+
+    def test_recall_is_macro_and_first_hit_is_capped_at_five(self):
+        rows = [
+            dict(expectedChunkIds=[1], chunkIds=[7, 8, 9, 5, 6, 1], ms=100),
+            dict(expectedChunkIds=[2, 3], chunkIds=[9, 2, 2], ms=200),
+            dict(expectedChunkIds=[4, 5], chunkIds=[5, 4], ms=300)]
+        m = retrieval_metrics(rows)
+        self.assertEqual((.5, .5, .5, 200), (m["recall5"], m["mrr5"], m["multiFull"], m["meanMs"]))
+
+    def test_provenance_requires_nonempty_citations_and_correct_version(self):
+        trace = [{"rank":1, "chunkRefId":20, "documentVersionId":3}]
+        ok = {"citationNo":1, "chunkRefId":20, "documentVersionId":3}
+        self.assertTrue(check_citations([ok], trace))
+        self.assertFalse(check_citations([], trace))
+        for k in ok:
+            self.assertFalse(check_citations([ok, {**ok, k:99}], trace))
+
+    def test_status_denominators_and_interpolation(self):
+        rows = [dict(status=s, expectedStatus=e, ms=ms, citationsValid=v)
+                for s,e,ms,v in [('COMPLETED','COMPLETED',1,True),
+                                 ('COMPLETED','INSUFFICIENT',2,False),
+                                 ('REFUSED','REFUSED',3,None),
+                                 ('FAILED','COMPLETED',4,None)]]
+        m = qa_metrics(rows)
+        self.assertEqual((.5,.5,0,1,.5,2.5), (m['completed'], m['citationPass'],
+                         m['insufficient'],m['refused'],m['boundary'],m['p50Ms']))
+        self.assertAlmostEqual(3.85, m['p95Ms'])
