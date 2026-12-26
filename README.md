@@ -1,6 +1,6 @@
 # 劳动合同法律助手
 
-[![CI](https://github.com/HOGGOPP/LaborLaw/actions/workflows/ci.yml/badge.svg?branch=codex%2Fqa-ask-mvp)](https://github.com/HOGGOPP/LaborLaw/actions/workflows/ci.yml)
+[![CI](https://github.com/HOGGOPP/LaborLaw/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/HOGGOPP/LaborLaw/actions/workflows/ci.yml)
 [![MIT License](https://img.shields.io/badge/license-MIT-28735e)](LICENSE)
 
 ## 01　项目定位与核心指标
