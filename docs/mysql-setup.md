@@ -52,14 +52,16 @@ CREATE DATABASE legal_contract_assistant
 
 ## Run Flyway
 
-Set the connection environment variables and start the backend:
+Run from the repository root. Enter the database credentials at the prompt so
+the password stays out of command history. Use a dedicated PowerShell session
+and close it after verification.
 
 ```powershell
 $env:DB_URL="jdbc:mysql://127.0.0.1:3306/legal_contract_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true"
-$env:DB_USERNAME="your_user"
-$env:DB_PASSWORD="your_password"
-cd backend
-mvn spring-boot:run
+$credential = Get-Credential -Message 'Local MySQL account'
+$env:DB_USERNAME = $credential.UserName
+$env:DB_PASSWORD = $credential.GetNetworkCredential().Password
+mvn -f backend/pom.xml spring-boot:run
 ```
 
 Spring Boot runs the versioned migrations in

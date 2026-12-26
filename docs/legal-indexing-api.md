@@ -90,7 +90,7 @@
 
 - `RAG_AI_ELASTICSEARCH_URL`
   - 需要带上实际 ES 路径
-  - 当前默认示例: `http://server1.shanci.tech:60080/es/`
+  - 当前默认示例: `http://127.0.0.1:9200`
 - `RAG_AI_ELASTICSEARCH_USERNAME`
 - `RAG_AI_ELASTICSEARCH_PASSWORD`
 - `RAG_AI_EMBEDDING_BASE_URL`

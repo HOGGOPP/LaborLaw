@@ -162,10 +162,8 @@ private static boolean isEscapedByOddBackslashes(String sql, int index) {
         assertThat(init)
                 .startsWith("-- ARCHIVED HISTORICAL DESIGN SNAPSHOT")
                 .contains("Flyway V1-V7 is the sole runtime schema authority")
-                .doesNotContain(
-                        "admin123",
-                        "INSERT INTO `sys_account`",
-                        "INSERT INTO `sys_account_role`");
+                .doesNotContainPattern("(?i)\\b(?:INSERT(?:\\s+IGNORE)?|REPLACE)\\s+INTO\\s+"
+                        + "`?sys_account(?:_role)?\\b");
         assertThat(readme)
                 .contains("Archived, incomplete, non-canonical historical design snapshot")
                 .contains("Flyway V1-V7 is the sole runtime schema authority");

@@ -1,9 +1,26 @@
 import unittest
 
-from evaluate import retrieval_metrics, qa_metrics, check_citations, load_questions, regression_pass
+from evaluate import (
+    DATA, HERE, check_citations, fingerprint, load, load_questions,
+    qa_metrics, regression_pass, retrieval_metrics,
+)
 
 
 class EvalTests(unittest.TestCase):
+    def test_archived_phase4_regression(self):
+        folder = HERE / 'results' / 'phase4'
+        self.assertEqual(fingerprint(DATA), load(folder / 'regression-meta.json')['dataset'])
+        questions = {q['id']: q for q in load_questions()}
+        rows = load(folder / 'regression.json')
+        self.assertCountEqual(['U01', 'U02', 'R01', 'R02', 'M01'], [r['id'] for r in rows])
+        for row in rows:
+            with self.subTest(case=row['id']):
+                question = questions[row['id']]
+                self.assertEqual(question['expectedStatus'], row['expectedStatus'])
+                if row['status'] == 'COMPLETED':
+                    self.assertTrue(check_citations(row['citations'], row['context']))
+                self.assertTrue(regression_pass(question, row))
+
     def test_regression_requires_both_articles_in_citations_not_just_context(self):
         gold = next(q for q in load_questions() if q['id']=='M01')
         refs = [dict(chunkRefId=i, documentVersionId=5) for i in (314,315)]

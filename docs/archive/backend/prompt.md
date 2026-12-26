@@ -61,7 +61,7 @@ backend/db/demo-data.sql
 
 4. 插入 1 条 sys_account：
    - username: admin
-   - password_hash: 使用 BCrypt 加密 "admin123"
+   - password_hash: 不预置账户密码，不在示例中写入凭据。
    - display_name: 系统管理员
    - email: admin@laborlaw.local
 
