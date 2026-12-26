@@ -228,6 +228,23 @@ describe('KnowledgeDocsView', () => {
 
     expect(updateStatus).toHaveBeenCalledWith(7, 'PUBLISHED')
   })
+  it.each([401, 403])('distinguishes HTTP %i from an empty library and supports retry', async status => {
+    const getList = vi.spyOn(knowledgeDocuments, 'getKnowledgeDocuments')
+      .mockRejectedValueOnce({ response: { status }, message: 'private error' })
+      .mockResolvedValueOnce({ records: [], total: 0, current: 1, size: 10 })
+    const wrapper = mount(KnowledgeDocsView, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('需要管理授权')
+    expect(wrapper.text()).not.toContain('暂无文档')
+    expect(wrapper.text()).not.toContain('private error')
+    expect(wrapper.get('.page-heading button').attributes('disabled')).toBeDefined()
+    await wrapper.get('.list-error button').trigger('click')
+    await flushPromises()
+    expect(getList).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.list-error').exists()).toBe(false)
+    expect(wrapper.find('table').exists()).toBe(true)
+  })
+
   it('shows an error message when loading the list fails', async () => {
     vi.spyOn(knowledgeDocuments, 'getKnowledgeDocuments').mockRejectedValue(new Error('接口不可用'))
     const errorMessage = vi.spyOn(ElMessage, 'error').mockImplementation(() => {})

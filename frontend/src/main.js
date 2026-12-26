@@ -1,5 +1,10 @@
 import { createApp } from 'vue'
 import {
+  ElAlert,
+  ElEmpty,
+  ElSkeleton,
+  ElTabs,
+  ElTabPane,
   ElButton,
   ElConfigProvider,
   ElCard,
@@ -15,20 +20,26 @@ import {
   ElOption,
   ElPagination,
   ElSelect,
-  ElStep,
-  ElSteps,
   ElTable,
   ElTableColumn,
   ElTag
 } from 'element-plus'
 import 'element-plus/dist/index.css'
+import './styles/tokens.css'
 import './styles.css'
+import './styles/consult.css'
+import './styles/answers.css'
+import './styles/knowledge.css'
 import App from './App.vue'
 
 const app = createApp(App)
 
-
 const components = {
+  ElAlert,
+  ElEmpty,
+  ElSkeleton,
+  ElTabs,
+  ElTabPane,
   ElButton,
   ElConfigProvider,
   ElCard,
@@ -43,8 +54,6 @@ const components = {
   ElOption,
   ElPagination,
   ElSelect,
-  ElStep,
-  ElSteps,
   ElTable,
   ElTableColumn,
   ElTag

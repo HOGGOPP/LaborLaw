@@ -185,6 +185,8 @@ describe('QaHistoryView', () => {
     })
     expect(wrapper.text()).toContain('入职两个月没签劳动合同怎么办？')
     expect(wrapper.text()).toContain('已完成')
+    expect(wrapper.get('details').element.open).toBe(false)
+    expect(wrapper.get('details').text()).not.toMatch(/文档版本|片段 ID|降级/)
     expect(wrapper.text()).toContain('可以评估二倍工资差额请求。')
     expect(wrapper.text()).toContain('整理证据后申请仲裁')
     expect(wrapper.text()).toContain('工资流水')
@@ -322,6 +324,8 @@ describe('QaHistoryView', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    await wrapper.get('.citation-chip').trigger('click')
+    expect(wrapper.get('[data-testid="qa-history-citation"] blockquote').text()).toBe(historyRow.citations[0].quote)
     expect(wrapper.find('[data-testid="qa-history-citation"] a').exists()).toBe(false)
   })
 

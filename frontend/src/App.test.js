@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ElementPlus from 'element-plus'
 import App from './App.vue'
@@ -8,8 +8,11 @@ import * as knowledgeSources from './api/knowledgeSources'
 import * as qaHistory from './api/qaHistory'
 import { saveQaSession } from './qa/sessionStore'
 
+enableAutoUnmount(afterEach)
+
 describe('App', () => {
   beforeEach(() => {
+    history.replaceState(null, '', '/')
     sessionStorage.clear()
     vi.spyOn(http, 'getHealthStatus').mockResolvedValue({ status: 'ok' })
     vi.spyOn(knowledgeDocuments, 'getKnowledgeDocuments').mockResolvedValue({
@@ -53,6 +56,17 @@ describe('App', () => {
     }
   })
 
+  it('only accepts visible module links on initial load and browser navigation', async () => {
+    history.replaceState(null, '', '#/review')
+    const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
+    expect(wrapper.get('[aria-current="page"]').text()).toBe('智能咨询')
+    history.replaceState(null, '', '#/history')
+    window.dispatchEvent(new Event('hashchange'))
+    await flushPromises()
+    expect(wrapper.get('[aria-current="page"]').text()).toBe('问答历史')
+    expect(wrapper.get('[data-testid="qa-history"]').exists()).toBe(true)
+  })
+
   it('opens the real legal sources page from the main navigation', async () => {
     const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
 
@@ -62,8 +76,11 @@ describe('App', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('法律依据库')
-    expect(wrapper.text()).toContain('知识文档')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('知识文档'))
     expect(wrapper.text()).toContain('知识分片')
+    await vi.waitFor(() => expect(wrapper.findAll('.law-catalog button')).toHaveLength(8))
+    await wrapper.get('#tab-documents').trigger('click')
+    await flushPromises()
     expect(wrapper.text()).toContain('劳动合同法')
     expect(wrapper.text()).not.toContain('待开发')
   })
@@ -87,9 +104,17 @@ describe('App', () => {
     await flushPromises()
 
     expect(wrapper.get('[data-testid="qa-consult"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('把一个具体劳动问题讲清楚')
+    expect(wrapper.text()).toContain('有什么劳动问题想咨询？')
     expect(wrapper.text()).not.toContain('人社部门劳动保障监察指引')
     expect(wrapper.text()).not.toContain('演示问题')
+  })
+
+  it('resets the retained consultation from the workspace header', async () => {
+    const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
+    await wrapper.get('.quick-list button').trigger('click')
+    expect(wrapper.get('#qa-question').element.value).toContain('工伤')
+    await wrapper.get('[data-testid="qa-new-session"]').trigger('click')
+    expect(wrapper.get('#qa-question').element.value).toBe('')
   })
 
   it('keeps the consultation conversation mounted while navigating', async () => {
@@ -121,6 +146,8 @@ describe('App', () => {
     wrapper.vm.activeView = 'review'
     await wrapper.vm.$nextTick()
 
+    expect(wrapper.findAll('.nav-item')).toHaveLength(6)
+    expect(wrapper.get('.nav-list').text()).toContain('反馈处理')
     const notice = wrapper.get('[data-testid="contract-review-demo"]')
     expect(notice.text()).toContain('静态演示')
     expect(notice.text()).toContain('未连接合同审查后端')
@@ -132,10 +159,13 @@ describe('App', () => {
     const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
 
     await flushPromises()
-    await wrapper.findAll('button').find((button) => button.text().includes('知识库管理')).trigger('click')
+    const link = wrapper.get('a[href="#/admin"]')
+    expect(link.text()).toBe('知识库管理')
+    location.hash = link.attributes('href')
+    window.dispatchEvent(new Event('hashchange'))
     await flushPromises()
 
-    expect(wrapper.text()).toContain('知识库文档管理')
+    await vi.waitFor(() => expect(wrapper.text()).toContain('知识库文档管理'))
     expect(wrapper.text()).toContain('新增文档')
     expect(wrapper.text()).not.toContain('Total')
     expect(wrapper.text()).not.toContain('/page')

@@ -1,0 +1,108 @@
+.qa-consult {
+  width: min(calc(100% - 2 * var(--gutter)), 912px);
+  margin: 32px auto 56px;
+}
+.qa-consult.is-idle { margin-top: clamp(48px, 12vh, 158px); }
+.consult-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 22px 2px;
+  gap: 18px;
+}
+.consult-intro h2 { font-size: clamp(28px, 2.7vw, 40px); }
+.consult-intro p { color: var(--muted); margin-top: 12px; }
+.legal-engraving { width: 29%; color: var(--navy); flex: none; }
+.composer {
+  padding: 18px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 2px 5px rgb(15 41 66 / 3%), 0 12px 34px rgb(15 41 66 / 5%);
+  border-radius: 18px;
+  transition: border-color var(--speed), box-shadow var(--speed);
+}
+.composer:focus-within { border-color: var(--navy); box-shadow: 0 0 0 3px var(--el-color-primary-light-8); }
+.composer label { display: block; color: var(--ink); font-weight: 600; font-size: 14px; }
+.composer textarea {
+  border: 0;
+  display: block;
+  width: 100%;
+  margin: 8px 0 14px;
+  padding: 0;
+  resize: vertical;
+  min-height: 54px;
+  max-height: 36vh;
+  outline: none;
+  background: transparent;
+  line-height: 1.7;
+  caret-color: var(--navy);
+}
+.composer textarea::placeholder { color: var(--el-text-color-placeholder); }
+.compose-actions, .compose-helper, .quick-head, .quick-head h3, .quick-head button,
+.compose-actions > span, .quick-list, .quick-list button, .qa-state-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.compose-actions {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  gap: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.compose-actions .el-button { height: 44px; font-size: 15px; padding: 0 20px; border-radius: 10px; }
+.compose-actions .el-button.is-disabled { background: var(--el-color-primary-light-5); border-color: transparent; }
+.counter { margin-left: auto; font: 13px var(--mono); }
+.compose-helper, .quick-head { justify-content: space-between; }
+.compose-helper { margin: 10px 5px 0; color: var(--muted); font-size: 12px; }
+.invalid { color: var(--refused); }
+kbd { font: 12px var(--mono); }
+.quick-examples { margin-top: 32px; }
+.quick-head { margin-bottom: 12px; }
+.quick-head h3 { font-size: 15px; }
+.quick-head h3 svg { width: 19px; height: 19px; color: var(--brass); }
+.quick-head button { font-size: 13px; min-height: 40px; color: var(--muted); gap: 4px; }
+.quick-head button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.quick-list { flex-wrap: wrap; gap: 12px; }
+.quick-list button {
+  font-size: 14px;
+  text-align: left;
+  border-radius: 28px;
+  background: var(--surface);
+  color: var(--navy);
+  border: 1px solid var(--line-strong);
+  padding: 10px 16px;
+  min-height: 46px;
+  max-width: 100%;
+}
+@media (min-width: 1200px) {
+  .quick-list button { flex-grow: 1; justify-content: center; font-size: 15px; }
+}
+.quick-list button svg { font-size: 16px; color: var(--brass); }
+.quick-list button:hover { border-color: var(--brass); box-shadow: var(--shadow); }
+.qa-consult > .panel { margin-top: 24px; }
+.qa-state-panel { gap: 16px; flex-wrap: wrap; }
+.qa-state-panel > svg { width: 28px; height: 28px; color: var(--navy); }
+.qa-state-panel p { font-size: 15px; color: var(--muted); margin-top: 4px; }
+.qa-state-panel .el-button { margin-left: auto; }
+
+@media (max-height: 790px) {
+  .qa-consult.is-idle { margin-top: 48px; }
+  .quick-examples { margin-top: 20px; }
+}
+@media (max-width: 720px) {
+  .qa-consult.is-idle, .qa-consult { margin-top: 24px; }
+  .composer { padding: 14px; }
+  .compose-actions { flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+  .compose-actions > span:first-child { width: 100%; font-size: 12px; }
+  .counter { margin-left: 0; }
+  .consult-intro { padding: 0 0 16px; gap: 0; }
+  .consult-intro h2 { font-size: 24px; }
+  .consult-intro p { font-size: 14px; margin-top: 6px; }
+  .legal-engraving, .compose-helper > span:last-child { display: none; }
+  .quick-examples { margin-top: 16px; }
+  .quick-list { align-items: stretch; flex-direction: column; gap: 9px; }
+  .quick-list button { padding: 9px 13px; }
+  .quick-head { margin-bottom: 8px; }
+}

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { Calendar, Clock, DocumentCopy, RefreshRight } from '@element-plus/icons-vue'
+import { Calendar, Clock, RefreshRight } from '@element-plus/icons-vue'
+import QaOpinion from '../components/QaOpinion.vue'
 import { getQaSessionHistory, normalizeQaHistoryPage } from '../api/qaHistory'
 import {
   listQaSessions,
@@ -62,36 +63,6 @@ function selectSession(value) {
 
 function errorStatus(error) {
   return error?.response?.status ?? error?.responseStatus
-}
-
-function statusLabel(status) {
-  return ({
-    COMPLETED: '已完成',
-    GENERATING: '生成中',
-    INSUFFICIENT: '依据不足',
-    REFUSED: '无法回答',
-    FAILED: '生成失败'
-  })[status] || status || '未知状态'
-}
-
-function statusType(status) {
-  return ({
-    COMPLETED: 'success',
-    GENERATING: 'warning',
-    INSUFFICIENT: 'warning',
-    REFUSED: 'info',
-    FAILED: 'danger'
-  })[status] || 'info'
-}
-
-function safeSourceUrl(value) {
-  if (typeof value !== 'string' || !value.trim()) return null
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
-  } catch {
-    return null
-  }
 }
 
 function formatDateTime(value) {
@@ -173,11 +144,10 @@ onUnmounted(() => {
 
 <template>
   <section class="page-template qa-history-page" data-testid="qa-history">
-    <div class="qa-history-hero">
-      <div class="hero-copy compact">
-        <p class="eyebrow">SAVED SESSIONS</p>
+    <div class="page-heading">
+      <div>
         <h2>问答历史</h2>
-        <p>这里展示当前标签页保存的历史会话。切换会话即可查看对应的回答、处理建议和法律来源。</p>
+        <p>回看当前标签页保存的会话，核对每次回答的法律依据。</p>
       </div>
       <el-button v-if="session" :icon="RefreshRight" :loading="loading" @click="retryHistory">
         刷新记录
@@ -194,7 +164,7 @@ onUnmounted(() => {
         :key="item.sessionId"
         data-testid="qa-history-session"
         :type="isSameSession(session, item) ? 'primary' : 'default'"
-        :plain="!isSameSession(session, item)"
+        :aria-pressed="isSameSession(session, item)"
         @click="selectSession(item)"
       >
         历史会话 {{ sessions.length - index }}
@@ -247,7 +217,7 @@ onUnmounted(() => {
     <template v-else>
       <div v-if="loading && !hasRows" class="panel qa-history-loading" aria-live="polite">
         <el-skeleton :rows="5" animated />
-        <span>正在加载当前会话记录</span>
+        <span>正在加载当前会话记录…</span>
       </div>
 
       <section v-else-if="!hasRows" class="panel qa-history-state">
@@ -258,84 +228,20 @@ onUnmounted(() => {
       </section>
 
       <div v-else class="qa-history-list">
-        <article
+        <QaOpinion
           v-for="item in rows"
           :key="item.answerId"
+          history
+          :result="item"
+          :question="item.question"
           class="panel qa-history-item"
-          data-testid="qa-history-item"
         >
-          <header class="qa-history-item-head">
-            <div>
-              <p class="qa-history-sequence">会话记录 {{ String(item.sequenceNo || 1).padStart(2, '0') }}</p>
-              <h3>{{ item.question }}</h3>
-            </div>
-            <el-tag :type="statusType(item.status)" effect="plain">
-              {{ statusLabel(item.status) }}
-            </el-tag>
-          </header>
-
           <div class="qa-history-times">
-            <span><Calendar aria-hidden="true" />创建 {{ formatDateTime(item.createdAt) }}</span>
-            <span><Clock aria-hidden="true" />完成 {{ formatDateTime(item.completedAt) }}</span>
+            <strong v-if="item.sequenceNo">第 {{ item.sequenceNo }} 问</strong>
+            <span v-if="item.createdAt"><Calendar aria-hidden="true" />创建 {{ formatDateTime(item.createdAt) }}</span>
+            <span v-if="item.completedAt"><Clock aria-hidden="true" />完成 {{ formatDateTime(item.completedAt) }}</span>
           </div>
-
-          <div v-if="item.answer" class="qa-history-answer">
-            <section v-if="item.answer.conclusionSummary">
-              <h4>结论摘要</h4>
-              <p>{{ item.answer.conclusionSummary }}</p>
-            </section>
-            <section v-if="item.answer.actionSteps?.length">
-              <h4>下一步怎么做</h4>
-              <ol>
-                <li v-for="step in item.answer.actionSteps" :key="step">{{ step }}</li>
-              </ol>
-            </section>
-            <section v-if="item.answer.evidenceChecklist?.length">
-              <h4>建议准备的证据</h4>
-              <ul class="qa-chip-list">
-                <li v-for="evidence in item.answer.evidenceChecklist" :key="evidence">
-                  <DocumentCopy aria-hidden="true" />
-                  <span>{{ evidence }}</span>
-                </li>
-              </ul>
-            </section>
-            <section v-if="item.answer.cautions?.length" class="qa-cautions">
-              <h4>注意事项</h4>
-              <ul>
-                <li v-for="caution in item.answer.cautions" :key="caution">{{ caution }}</li>
-              </ul>
-            </section>
-            <p v-if="item.answer.disclaimer" class="qa-disclaimer">{{ item.answer.disclaimer }}</p>
-          </div>
-
-          <section v-if="item.citations?.length" class="qa-history-citations" aria-label="回答引用">
-            <h4>法律依据</h4>
-            <article
-              v-for="citation in item.citations"
-              :key="citation.citationNo"
-              class="qa-citation"
-              data-testid="qa-history-citation"
-            >
-              <div class="qa-citation-number" aria-hidden="true">
-                {{ String(citation.citationNo).padStart(2, '0') }}
-              </div>
-              <div class="qa-citation-body">
-                <div class="qa-citation-heading">
-                  <h4>{{ citation.sourceTitle || '法律依据' }}</h4>
-                  <span v-if="citation.articleNo">{{ citation.articleNo }}</span>
-                </div>
-                <p v-if="citation.section" class="qa-citation-section">{{ citation.section }}</p>
-                <blockquote v-if="citation.quote">{{ citation.quote }}</blockquote>
-                <a
-                  v-if="safeSourceUrl(citation.sourceUrl)"
-                  :href="safeSourceUrl(citation.sourceUrl)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >查看来源</a>
-              </div>
-            </article>
-          </section>
-        </article>
+        </QaOpinion>
       </div>
 
       <el-pagination

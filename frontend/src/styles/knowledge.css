@@ -1,0 +1,147 @@
+.law-reader {
+  display: grid;
+  grid-template-columns: minmax(208px, 24%) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.knowledge-sources-page .el-tabs { min-width: 0; }
+.knowledge-sources-page .el-tabs__content { overflow: visible; }
+.knowledge-sources-page .el-tabs__item { font-size: 15px; height: 46px; }
+.knowledge-sources-page .el-tabs__active-bar { background: var(--brass); }
+.knowledge-sources-page .el-tab-pane { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.law-reader .law-catalog {
+  position: sticky;
+  top: 18px;
+  padding: 12px;
+  display: grid;
+  gap: 5px;
+}
+.law-catalog h3 { display: flex; align-items: center; gap: 8px; padding: 8px 10px 14px; font-size: 16px; }
+.law-catalog h3 svg { width: 19px; height: 19px; color: var(--brass); }
+.law-catalog small { margin-left: auto; color: var(--muted); font-weight: 400; }
+.law-catalog button {
+  text-wrap: balance;
+  text-align: left;
+  border-radius: 7px;
+  font-size: 14px;
+  padding: 9px 12px;
+  min-height: 44px;
+}
+.law-catalog button:hover { background: var(--soft); }
+.law-catalog button[aria-current] { color: var(--navy); background: var(--tint); box-shadow: inset 3px 0 var(--gold); font-weight: 600; }
+.law-page { scroll-margin-top: 16px; }
+.law-page h3 { font: bold 23px/1.55 var(--display); }
+.law-page > p, .reader-search { font-size: 13px; color: var(--muted); }
+.reader-search { display: flex; align-items: center; gap: 12px; margin: 18px 0; white-space: nowrap; }
+.reader-search .el-input { min-width: 0; }
+.law-article { margin: 22px 0; }
+.law-article h4 { color: var(--brass); }
+.law-article mark { color: var(--ink); background: var(--highlight); }
+.law-page blockquote { line-height: 1.9; max-width: 52em; }
+.paper-panel.el-card { padding: 0; --el-card-padding: 20px var(--pad); }
+.paper-panel .el-card__header { padding: 12px var(--pad); }
+.panel-title { font-size: 16px; font-weight: 600; color: var(--ink); }
+.knowledge-filter-form, .knowledge-form-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+}
+@media (min-width: 1200px) {
+  .knowledge-docs-page .knowledge-filter-form {
+    grid-template-columns: 1.3fr 1fr 1fr 1.15fr .8fr auto;
+    gap: 12px;
+  }
+  .knowledge-sources-page .knowledge-filter-form { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
+  #pane-chunks .knowledge-filter-form { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
+}
+.knowledge-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 16px; gap: 22px; }
+.knowledge-filter-form .el-form-item, .knowledge-form-grid .el-form-item { margin: 0; min-width: 0; }
+.knowledge-form-grid .el-input-number { width: 100%; }
+.knowledge-filter-form .el-button { padding-inline: 20px; }
+.knowledge-filter-form .el-form-item__label, .knowledge-form-grid .el-form-item__label { color: var(--muted); }
+.paper-panel .el-table {
+  --el-table-text-color: var(--text);
+  --el-table-header-text-color: var(--muted);
+  --el-table-header-bg-color: var(--soft);
+  --el-table-row-hover-bg-color: var(--tint);
+  --el-table-border-color: var(--line);
+}
+.paper-panel .el-table .el-table__cell { padding: 14px 0; }
+.paper-panel .el-table th.el-table__cell { padding: 11px 0; font-size: 13px; }
+.paper-panel .el-table .cell { line-height: 1.7; word-break: normal; overflow-wrap: anywhere; }
+.knowledge-sources-page .el-table__row { cursor: pointer; }
+.knowledge-row-actions { display: grid; grid-template-columns: auto auto; justify-items: start; gap: 4px 14px; }
+.document-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.knowledge-status-select .el-select__wrapper, .paper-panel .el-tag, .knowledge-detail-wrap .el-tag {
+  border: 0;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--failed-bg);
+  color: var(--failed);
+  border-radius: 18px;
+}
+.knowledge-status-select[data-tone="success"] .el-select__wrapper, .el-card .el-tag--success, .knowledge-detail-wrap .el-tag--success {
+  background: var(--completed-bg);
+  color: var(--completed);
+}
+.knowledge-status-select[data-tone="danger"] .el-select__wrapper, .el-card .el-tag--danger, .knowledge-detail-wrap .el-tag--danger {
+  background: var(--refused-bg);
+  color: var(--refused);
+}
+.el-card .el-tag--warning { background: var(--insufficient-bg); color: var(--insufficient); }
+.knowledge-status-select .el-select__placeholder, .knowledge-status-select .el-select__caret { color: inherit; }
+.knowledge-status-select .el-select__wrapper:hover { box-shadow: 0 0 0 1px currentColor inset; }
+.knowledge-status-select .el-select__wrapper.is-focused { box-shadow: 0 0 0 2px var(--navy) inset; }
+.list-error p { color: var(--muted); margin: 8px 0 16px; }
+.compact-label { display: none; }
+.knowledge-pagination { margin-top: 20px; }
+.el-dialog .el-descriptions__table { table-layout: fixed; }
+.el-dialog .el-descriptions__cell { overflow-wrap: anywhere; word-break: normal; }
+.knowledge-index-alert { margin-bottom: 16px; }
+@media (max-width: 1080px) {
+  .knowledge-filter-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px), (max-height: 620px) {
+  .law-reader { grid-template-columns: minmax(0, 1fr); }
+  .law-reader .law-catalog { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .law-catalog h3 { grid-column: 1 / -1; padding-bottom: 5px; }
+  .law-catalog button { font-size: 13px; padding: 5px 8px; }
+}
+@media (max-width: 600px) {
+  .knowledge-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-filter-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .knowledge-filter-form .el-button { width: 100%; }
+  .knowledge-sources-page .el-tabs__item { padding-inline: 12px; font-size: 14px; }
+  .law-page h3 { font-size: 20px; }
+  .el-dialog .el-descriptions__table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+
+@media (max-width: 1180px) {
+  /* 每条记录保留原有按钮和表单控件，窄屏无需滚动到表格右端。 */
+  .compact-label { display: inline; color: var(--muted); }
+  .knowledge-table .el-table__header-wrapper { position: absolute; clip-path: inset(50%); }
+  .knowledge-table .el-table__body { display: block; width: 100% !important; }
+  .knowledge-table .el-table__body colgroup { display: none; }
+  .knowledge-table .el-table__body tbody { display: block; }
+  .knowledge-table .el-table__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .knowledge-table .el-table__row .el-table__cell { border: 0; padding: 0; }
+  .knowledge-table .el-table__row .cell { padding: 4px; }
+  .knowledge-table .el-table__row td:first-child, .knowledge-table .el-table__row td:last-child { grid-column: 1 / -1; }
+  .knowledge-table .knowledge-row-actions { display: flex; justify-content: flex-start; flex-wrap: wrap; }
+  .knowledge-status-select { width: 112px; }
+}
+@media (max-width: 480px) {
+  .knowledge-table .el-table__row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .knowledge-table .knowledge-row-actions { display: grid; }
+  .knowledge-table .el-button.is-link { min-height: 40px; }
+  .knowledge-form-grid .el-form-item { max-width: 100%; }
+}

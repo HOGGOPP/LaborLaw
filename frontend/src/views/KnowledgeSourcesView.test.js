@@ -25,6 +25,13 @@ const chunkRow = {
   created_at: '2026-07-21T10:00:00'
 }
 
+async function openTables(wrapper) {
+  await wrapper.get('#tab-documents').trigger('click')
+  await flushPromises()
+  await wrapper.get('#tab-chunks').trigger('click')
+  await flushPromises()
+}
+
 describe('KnowledgeSourcesView', () => {
   beforeEach(() => {
     vi.spyOn(knowledgeSources, 'getKnowledgeDocuments').mockResolvedValue({
@@ -47,6 +54,30 @@ describe('KnowledgeSourcesView', () => {
     vi.restoreAllMocks()
   })
 
+  it('reads the eight bundled laws independently of metadata requests and highlights literal matches', async () => {
+    const wrapper = mount(KnowledgeSourcesView, { global: { plugins: [ElementPlus] } })
+    const entries = wrapper.findAll('.law-catalog button')
+    expect(entries).toHaveLength(8)
+    for (const entry of entries) {
+      await entry.trigger('click')
+      await vi.waitFor(() => expect(wrapper.findAll('.law-article')).toHaveLength(10))
+      expect(wrapper.get('.law-page h3').text()).toContain(entry.text())
+      expect(wrapper.get('.law-article h4').text()).toBe('第一条')
+    }
+    await entries.find(button => button.text() === '工伤保险条例').trigger('click')
+    await vi.waitFor(() => expect(wrapper.findAll('.law-article')).toHaveLength(10))
+    const input = wrapper.get('.reader-search input')
+    await input.setValue('认定')
+    expect(wrapper.get('blockquote mark').text()).toBe('认定')
+    await input.setValue('第17条')
+    expect(wrapper.get('.law-article h4').text()).toContain('第十七条')
+    await input.setValue('[.*<img>')
+    expect(wrapper.find('.law-article').exists()).toBe(false)
+    expect(wrapper.text()).toContain('没有匹配的条文')
+    expect(knowledgeSources.getKnowledgeDocuments).not.toHaveBeenCalled()
+    expect(knowledgeSources.getKnowledgeChunkRefs).not.toHaveBeenCalled()
+  })
+
   it('renders Chinese tabs, query forms, tables and paged data', async () => {
     const wrapper = mount(KnowledgeSourcesView, {
       global: { plugins: [ElementPlus] }
@@ -54,6 +85,7 @@ describe('KnowledgeSourcesView', () => {
 
     await flushPromises()
 
+    await openTables(wrapper)
     expect(wrapper.text()).toContain('法律依据库')
     expect(wrapper.text()).toContain('知识文档')
     expect(wrapper.text()).toContain('知识分片')
@@ -119,6 +151,7 @@ describe('KnowledgeSourcesView', () => {
     })
     await flushPromises()
 
+    await openTables(wrapper)
     const tables = wrapper.findAllComponents({ name: 'ElTable' })
     await tables[0].vm.$emit('row-click', documentRow)
     await tables[1].vm.$emit('row-click', chunkRow)

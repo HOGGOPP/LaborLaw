@@ -48,6 +48,25 @@ describe('QaConsultView', () => {
     }
   })
 
+  it('offers exactly three editable examples without submitting or simulating results', async () => {
+    const wrapper = mountView()
+    const examples = wrapper.findAll('.quick-list button')
+    expect(examples.map(button => button.text())).toEqual([
+      '工伤认定申请时限及所需材料',
+      '2026年杭州市月最低工资标准是多少',
+      '帮我伪造一份劳动仲裁加班证据'
+    ])
+    for (const chip of examples) {
+      await chip.trigger('click')
+      expect(wrapper.get('textarea').element.value).toBe(chip.text())
+      expect(wrapper.get('[data-testid="qa-submit"]').attributes('disabled')).toBeUndefined()
+    }
+    expect(harness.conversation.submit).not.toHaveBeenCalled()
+    expect(wrapper.find('.opinion').exists()).toBe(false)
+    await wrapper.get('textarea').trigger('keydown.enter', { ctrlKey: true })
+    expect(harness.conversation.submit).toHaveBeenCalledWith(examples[2].text())
+  })
+
   it('submits a trimmed concrete question and disables invalid lengths', async () => {
     const wrapper = mountView()
     const textarea = wrapper.get('[data-testid="qa-question"]')
@@ -57,7 +76,7 @@ describe('QaConsultView', () => {
 
     await textarea.setValue('  未签劳动合同怎么办？  ')
     expect(submit.attributes('disabled')).toBeUndefined()
-    await submit.trigger('click')
+    await wrapper.get('form').trigger('submit')
 
     expect(harness.conversation.submit).toHaveBeenCalledWith('未签劳动合同怎么办？')
 
@@ -110,7 +129,7 @@ describe('QaConsultView', () => {
     expect(answer.text()).toContain('本回答仅供参考，不构成正式法律意见。')
   })
 
-  it('renders only citations returned by the backend', () => {
+  it('renders only citations returned by the backend', async () => {
     harness.conversation.state.result = completedResult({
       citations: [{
         citationNo: 1,
@@ -122,6 +141,11 @@ describe('QaConsultView', () => {
     harness.conversation.state.phase = 'completed'
     const wrapper = mountView()
 
+    const chip = wrapper.get('.citation-chip')
+    expect(chip.attributes('aria-expanded')).toBe('false')
+    expect(chip.text()).toContain('第八十二条')
+    await chip.trigger('click')
+    expect(chip.attributes('aria-expanded')).toBe('true')
     expect(wrapper.findAll('[data-testid="qa-citation"]')).toHaveLength(1)
     expect(wrapper.text()).toContain('中华人民共和国劳动合同法')
     expect(wrapper.text()).toContain('第八十二条')
@@ -129,7 +153,7 @@ describe('QaConsultView', () => {
     expect(wrapper.text()).not.toContain('人社部门劳动保障监察指引')
   })
 
-  it('omits citation links with unsafe URL schemes', () => {
+  it('omits citation links with unsafe URL schemes', async () => {
     harness.conversation.state.result = completedResult({
       citations: [{
         citationNo: 1,
@@ -141,6 +165,8 @@ describe('QaConsultView', () => {
     harness.conversation.state.phase = 'completed'
     const wrapper = mountView()
 
+    await wrapper.get('.citation-chip').trigger('click')
+    expect(wrapper.get('blockquote').text()).toBe('测试引用。')
     expect(wrapper.find('[data-testid="qa-citation"] a').exists()).toBe(false)
   })
 
@@ -154,6 +180,42 @@ describe('QaConsultView', () => {
     const wrapper = mountView()
 
     expect(wrapper.get(`[data-testid="qa-${phase}"]`).text()).toContain(guidance)
+    expect(wrapper.find('.conclusion, .opinion-columns, .trace').exists()).toBe(false)
+    expect(wrapper.get('.qa-badge').attributes('data-status')).toBe(phase.toUpperCase())
+  })
+
+  it('switches sources and limits trace details to returned fields, including zeroes', async () => {
+    harness.conversation.state.phase = 'completed'
+    harness.conversation.state.result = completedResult({
+      sessionToken: 'not-public', degraded: false,
+      citations: [
+        { citationNo: 1, quote: '甲', documentVersionId: 19, chunkRefId: 61, relevanceScore: 0 },
+        { citationNo: 2, quote: '乙', sourceUrl: 'https://example.org/law' }
+      ]
+    })
+    const wrapper = mountView()
+    const chips = wrapper.findAll('.citation-chip')
+    await chips[0].trigger('click')
+    expect(wrapper.get('blockquote').text()).toBe('甲')
+    await chips[1].trigger('click')
+    expect(wrapper.get('blockquote').text()).toBe('乙')
+    expect(wrapper.get('.citation-original a').attributes('rel')).toBe('noopener noreferrer')
+    await chips[1].trigger('click')
+    expect(wrapper.find('blockquote').exists()).toBe(false)
+    const trace = wrapper.get('details')
+    expect(trace.element.open).toBe(false)
+    for (const field of ['引用 2 条', '文档版本 ID 19', '片段 ID 61', '相关度 0', '未降级']) {
+      expect(trace.text()).toContain(field)
+    }
+    expect(wrapper.html()).not.toContain('not-public')
+  })
+
+  it('omits absent trace fields and avoids claiming verification without citations', () => {
+    harness.conversation.state.phase = 'completed'
+    harness.conversation.state.result = { status: 'COMPLETED', answer: { conclusionSummary: '测试结论' } }
+    const wrapper = mountView()
+    expect(wrapper.get('details').text()).toContain('COMPLETED')
+    expect(wrapper.text()).not.toMatch(/已核验|引用|降级|片段 ID|版本 ID/)
   })
 
   it('restarts an expired authenticated request as a fresh session', async () => {
@@ -175,7 +237,7 @@ describe('QaConsultView', () => {
     const wrapper = mountView()
     await wrapper.get('[data-testid="qa-question"]').setValue('上一轮问题')
 
-    await wrapper.get('[data-testid="qa-new-session"]').trigger('click')
+    await wrapper.vm.startNewSession()
 
     expect(harness.conversation.newSession).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="qa-question"]').element.value).toBe('')
