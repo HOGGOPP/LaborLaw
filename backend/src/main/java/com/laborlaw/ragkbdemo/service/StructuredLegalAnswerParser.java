@@ -30,7 +30,11 @@ public class StructuredLegalAnswerParser {
     private static final String NON_BLANK_PATTERN = ".*[^\\u0009-\\u000D\\u001C-\\u001F\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000].*";
     private static final String JSON_NON_BLANK_PATTERN = NON_BLANK_PATTERN.replace("\\", "\\\\");
     private static final String RESPONSE_SCHEMA = """
-            {"type":"object","additionalProperties":false,"required":["conclusionSummary","claims","actionSteps","evidenceChecklist","cautions"],"properties":{"conclusionSummary":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"claims":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["claimNo","claimType","claimText","citationNos"],"properties":{"claimNo":{"type":"integer","minimum":1,"maximum":12},"claimType":{"type":"string","enum":["CONCLUSION","LEGAL_BASIS","PROCEDURE","RISK"]},"claimText":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"citationNos":{"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1}}},"allOf":[{"if":{"properties":{"claimType":{"enum":["CONCLUSION","LEGAL_BASIS"]}},"required":["claimType"]},"then":{"properties":{"citationNos":{"minItems":1}}}}]}},"actionSteps":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"evidenceChecklist":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"cautions":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}}}}
+            {"type":"object",
+             "if":{"properties":{"conclusionSummary":{"const":"INSUFFICIENT"}}},
+             "then":{"properties":{"claims":{"maxItems":0},"actionSteps":{"maxItems":0},"evidenceChecklist":{"maxItems":0},"cautions":{"maxItems":0}}},
+             "else":{"properties":{"claims":{"minItems":1}}},
+             "additionalProperties":false,"required":["conclusionSummary","claims","actionSteps","evidenceChecklist","cautions"],"properties":{"conclusionSummary":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"claims":{"type":"array","maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["claimNo","claimType","claimText","citationNos"],"properties":{"claimNo":{"type":"integer","minimum":1,"maximum":12},"claimType":{"type":"string","enum":["CONCLUSION","LEGAL_BASIS","PROCEDURE","RISK"]},"claimText":{"type":"string","minLength":1,"maxLength":1000,"pattern":"%1$s"},"citationNos":{"type":"array","uniqueItems":true,"items":{"type":"integer","minimum":1}}},"allOf":[{"if":{"properties":{"claimType":{"enum":["CONCLUSION","LEGAL_BASIS"]}},"required":["claimType"]},"then":{"properties":{"citationNos":{"minItems":1}}}}]}},"actionSteps":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"evidenceChecklist":{"type":"array","maxItems":8,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}},"cautions":{"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":500,"pattern":"%1$s"}}}}
             """.trim().formatted(JSON_NON_BLANK_PATTERN);
 
     private final ObjectMapper parserMapper;
@@ -66,7 +70,9 @@ public class StructuredLegalAnswerParser {
     private StructuredLegalAnswer validate(ProviderAnswer provider, EvidenceContext context) {
         String conclusion = bounded(provider.conclusionSummary(), MAX_CONCLUSION_CHARS);
         if (provider.claims() == null || provider.claims().size() > MAX_CLAIMS) throw invalid();
-        if (provider.claims().isEmpty()) throw unsupportedCoreConclusion();
+        if (provider.claims().isEmpty() || "INSUFFICIENT".equals(conclusion.strip())) {
+            throw unsupportedCoreConclusion();
+        }
         Set<Integer> claimNumbers = new HashSet<>();
         List<StructuredLegalAnswer.Claim> claims = new ArrayList<>();
         boolean groundedConclusion = false;

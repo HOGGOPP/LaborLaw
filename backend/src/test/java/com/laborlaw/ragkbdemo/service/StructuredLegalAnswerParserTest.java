@@ -45,7 +45,9 @@ class StructuredLegalAnswerParserTest {
         assertThat(schema.at("/properties/claims/items/required")).extracting(JsonNode::asText)
                 .containsExactly("claimNo", "claimType", "claimText", "citationNos");
         assertThat(schema.at("/properties/claims/items/properties/claimText/pattern").asText()).contains("\\u3000", "\\u00A0");
-        assertThat(schema.at("/properties/claims/minItems").asInt()).isEqualTo(1);
+        assertThat(schema.at("/if/properties/conclusionSummary/const").asText()).isEqualTo("INSUFFICIENT");
+        assertThat(schema.at("/then/properties/claims/maxItems").asInt(-1)).isZero();
+        assertThat(schema.at("/else/properties/claims/minItems").asInt()).isEqualTo(1);
         assertThat(schema.at("/properties/claims/items/properties/claimNo/maximum").asInt())
                 .isEqualTo(StructuredLegalAnswerParser.MAX_CLAIMS);
         assertThat(schema.at("/properties/actionSteps/items/pattern").asText()).contains("\\u3000", "\\u00A0");
@@ -141,6 +143,11 @@ class StructuredLegalAnswerParserTest {
                 .replace("CONCLUSION", "PROCEDURE")
                 .replace("LEGAL_BASIS", "RISK"));
         assertUnsupportedCoreConclusion(validJson().replace("\"citationNos\":[1]", "\"citationNos\":[]"));
+    }
+
+    @Test
+    void insufficientMarkerCannotBePromotedToACompletedAnswerByAddingCitations() {
+        assertUnsupportedCoreConclusion(validJson().replace("Valid conclusion", "INSUFFICIENT"));
     }
 
     @Test

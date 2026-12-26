@@ -36,7 +36,21 @@ describe('App', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
+  })
+
+  it('only offers connected modules by default and blocks preview panes', async () => {
+    const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
+    await flushPromises()
+    expect(wrapper.findAll('.nav-item span').map(item => item.text())).toEqual([
+      '智能咨询', '法律依据库', '问答历史', '知识库管理'
+    ])
+    for (const view of ['review', 'feedback']) {
+      wrapper.vm.activeView = view
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('.review-result, .placeholder-panel').exists()).toBe(false)
+    }
   })
 
   it('opens the real legal sources page from the main navigation', async () => {
@@ -100,6 +114,7 @@ describe('App', () => {
   })
 
   it('labels contract review output as a disconnected static demonstration', async () => {
+    vi.stubEnv('VITE_SHOW_DEMO_MODULES', 'true')
     const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
 
     await flushPromises()

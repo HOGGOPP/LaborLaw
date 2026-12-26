@@ -20,14 +20,15 @@ const activeView = ref('consult')
 const health = ref({ status: 'checking', text: '正在检查后端服务' })
 const reviewText = ref('合同约定：乙方试用期为六个月，试用期工资为正式工资的70%。甲方可根据经营需要随时解除劳动合同。')
 
+const showDemoModules = import.meta.env.VITE_SHOW_DEMO_MODULES === 'true'
 const navItems = [
   { key: 'consult', label: '智能咨询', icon: ChatDotRound },
-  { key: 'review', label: '合同审查', icon: DocumentChecked },
+  { key: 'review', label: '合同审查', icon: DocumentChecked, preview: true },
   { key: 'sources', label: '法律依据库', icon: Collection },
   { key: 'history', label: '问答历史', icon: Memo },
-  { key: 'feedback', label: '反馈处理', icon: Warning },
+  { key: 'feedback', label: '反馈处理', icon: Warning, preview: true },
   { key: 'admin', label: '知识库管理', icon: FolderOpened }
-]
+].filter(item => showDemoModules || !item.preview)
 
 const healthType = computed(() => {
   if (health.value.status === 'ok') return 'success'
@@ -99,7 +100,7 @@ onMounted(checkBackend)
         @open-history="activeView = 'history'"
       />
 
-      <section v-if="activeView === 'review'" class="split-view">
+      <section v-if="showDemoModules && activeView === 'review'" class="split-view">
         <section class="panel">
           <p class="eyebrow">合同条款审查</p>
           <h3>粘贴条款，辅助识别明显风险点</h3>
@@ -132,7 +133,7 @@ onMounted(checkBackend)
 
       <KnowledgeDocsView v-else-if="activeView === 'admin'" />
 
-      <section v-else-if="activeView !== 'consult'" class="panel placeholder-panel">
+      <section v-else-if="showDemoModules && activeView === 'feedback'" class="panel placeholder-panel">
         <p class="eyebrow">模块预览</p>
         <h3>{{ navItems.find((item) => item.key === activeView)?.label }}</h3>
         <p>该模块已预留入口，后续接入真实接口后可继续扩展，不影响当前前后端健康检查和演示链路。</p>

@@ -18,6 +18,7 @@
     <description>Labor contract legal assistant backend based on Spring Boot and RAG.</description>
 
     <properties>
+        <buildDirectory>target</buildDirectory>
         <java.version>17</java.version>
         <spring-ai.version>1.1.8</spring-ai.version>
         <mybatis-plus.version>3.5.17</mybatis-plus.version>
@@ -102,6 +103,7 @@
     </dependencies>
 
     <build>
+        <directory>${buildDirectory}</directory>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

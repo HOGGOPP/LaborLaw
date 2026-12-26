@@ -151,7 +151,10 @@ public class ElasticsearchRetrievalCandidateGateway
             if (!responses.isArray() || responses.size() != 2) throw protocolError();
             List<RetrievalCandidate> vectors = parseCandidates(responses.get(0)).stream()
                     .filter(hit -> hit.score() >= spec.vectorMinScore()).toList();
-            return ReciprocalRankFusion.fuse(vectors, parseCandidates(responses.get(1)));
+            List<RetrievalCandidate> keywords = parseCandidates(responses.get(1));
+            // Validate both responses, but require a semantic match before admitting lexical hits.
+            if (vectors.isEmpty()) return List.of();
+            return ReciprocalRankFusion.fuse(vectors, keywords);
         } catch (RagRetrievalException ex) {
             throw ex;
         } catch (Exception ex) {

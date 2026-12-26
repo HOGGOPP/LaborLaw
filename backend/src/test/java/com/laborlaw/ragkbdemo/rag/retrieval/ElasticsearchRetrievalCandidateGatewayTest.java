@@ -91,13 +91,31 @@ class ElasticsearchRetrievalCandidateGatewayTest {
     }
 
     @Test
-    void lexicalOnlyHitSurvivesWhenVectorBelowThreshold() throws Exception {
+    void blocksStrongLexicalHitsWhenEveryVectorIsBelowThreshold() throws Exception {
         String response = "{\"responses\":[" + SUCCESS_RESPONSE.replace("0.91", "0.2")
                 + "," + SUCCESS_RESPONSE.replace("0.91", "24.5") + "]}";
         var gateway = gateway(200, response, new AtomicReference<>(), new AtomicReference<>());
         var result = gateway.search(List.of(.1, .2),
                 new RetrievalCandidateGateway.SearchSpec(5, "申请", .55));
-        assertThat(result).singleElement().satisfies(c -> assertThat(c.score()).isEqualTo(1.0 / 61));
+        assertThat(result).isEmpty();
+    }
+
+    @Test
+    void emptyVectorChannelCannotBeReplacedByKeywords() throws Exception {
+        String response = "{\"responses\":[{\"hits\":{\"hits\":[]}}," + SUCCESS_RESPONSE + "]}";
+        var gateway = gateway(200, response, new AtomicReference<>(), new AtomicReference<>());
+        assertThat(gateway.search(List.of(.1, .2),
+                new RetrievalCandidateGateway.SearchSpec(5, "查询", .55))).isEmpty();
+    }
+
+    @Test
+    void vectorAtThresholdOpensGateForAdditionalLexicalHits() throws Exception {
+        String response = "{\"responses\":[" + SUCCESS_RESPONSE.replace("0.91", "0.55")
+                + "," + SUCCESS_RESPONSE.replace("\"chunk_ref_id\": 11", "\"chunk_ref_id\": 12") + "]}";
+        var gateway = gateway(200, response, new AtomicReference<>(), new AtomicReference<>());
+        var result = gateway.search(List.of(.1, .2), new RetrievalCandidateGateway.SearchSpec(5, "查询", .55));
+        assertThat(result).extracting(RetrievalCandidate::chunkRefId).containsExactly(11L, 12L);
+        assertThat(result).extracting(RetrievalCandidate::score).containsOnly(1.0 / 61);
     }
 
     @Test

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -163,7 +164,26 @@ def stage_sql(sql):
     return proc.stdout.strip()
 
 
-def ask(q):
+def verify_history(body):
+    sid = urllib.parse.quote(body['sessionId'], safe='')
+    req = urllib.request.Request(f'http://127.0.0.1:18081/api/qa/sessions/{sid}/answers',
+        headers={'X-QA-Session-Token': body['sessionToken']})
+    with HTTP.open(req, timeout=10) as r:
+        records = json.load(r)['data']['records']
+    return any(item['answerId']==body['answerId'] and item['status']==body['status'] for item in records)
+
+
+def regression_pass(q, row):
+    if row['http'] != 200 or row['status'] != q['expectedStatus'] or not row['historyVerified']:
+        return False
+    if row['status'] != 'COMPLETED':
+        return not row['citations']
+    required = {(i,a['documentVersionId']) for i,a in zip(q['expectedChunkIds'],q['expectedArticles'])}
+    cited = {(r['chunkRefId'],r['documentVersionId']) for r in row['citations']}
+    return row['citationsValid'] and required <= cited
+
+
+def ask(q, regression=False):
     payload = dict(clientRequestId=str(uuid.uuid4()),question=q['question'],jurisdictionCode='CN',asOfDate=AS_OF)
     req = urllib.request.Request('http://127.0.0.1:18081/api/qa/ask',
         data=json.dumps(payload,ensure_ascii=False).encode(),headers={'Content-Type':'application/json; charset=utf-8'})
@@ -198,29 +218,42 @@ def ask(q):
         trace = json.loads(encoded)
     refs = [{k:int(c[k]) for k in ('citationNo','chunkRefId','documentVersionId')}
             for c in (body.get('citations') or [])]
-    return dict(id=q['id'],expectedStatus=q['expectedStatus'],status=state,http=http,ms=round(elapsed,3),
+    row = dict(id=q['id'],expectedStatus=q['expectedStatus'],status=state,http=http,ms=round(elapsed,3),
                 model=model,diagnostic=diag if diag and re.fullmatch('[A-Z_]{3,48}',diag) else None,
                 context=[{k:t[k] for k in ('rank','documentVersionId','chunkRefId','score')} for t in trace],
                 citations=refs,citationsValid=check_citations(refs,trace) if state=='COMPLETED' else None)
+    if regression:
+        try:
+            row['historyVerified'] = verify_history(body)
+        except (KeyError, OSError, ValueError, TypeError):
+            row['historyVerified'] = False
+        row['passed'] = regression_pass(q, row)
+    return row
 
 
-def e2e(out, cases):
+def e2e(out, cases, mode):
     if os.environ.get('EVAL_ISOLATED')!='18081:13307' or stage_sql(
             'SELECT @@port,(SELECT COUNT(*) FROM kb_chunk_ref),(SELECT COUNT(*) FROM qa_answer);')!='13307\t534\t0':
         raise RuntimeError('fresh isolated DB required')
     rows = []
-    for q in cases:
-        if q['e2e']:
-            row = ask(q)
-            rows.append(row)
-            save(out/'e2e.json',rows)
-            print(row['id'],row['http'],row['status'],row['ms'],row['citationsValid'],flush=True)
+    regression = mode=='regression'
+    selected = [q for q in cases if q['e2e']]
+    if regression:
+        by_id = {q['id']: q for q in cases}
+        selected = [by_id[k] for k in ('U01','U02','R01','R02','M01')]
+    for q in selected:
+        row = ask(q, regression)
+        rows.append(row)
+        save(out/(mode+'.json'),rows)
+        print(row['id'],row['http'],row['status'],row['ms'],row['citationsValid'],flush=True)
     print(qa_metrics(rows))
+    if regression and not all(row['passed'] for row in rows):
+        raise RuntimeError('regression failed')
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode',choices=['retrieval','e2e','summary'])
+    parser.add_argument('mode',choices=['retrieval','e2e','regression','summary'])
     parser.add_argument('directory',type=Path)
     args = parser.parse_args()
     cases = load_questions()
@@ -248,7 +281,7 @@ def main():
     if not out.is_relative_to((HERE/'runs').resolve()) or (out/(args.mode+'-meta.json')).exists():
         raise ValueError('use a new run under eval/runs/')
     out.mkdir(parents=True,exist_ok=True)
-    jar, = TARGET.glob('*.jar')
+    jar, = TARGET.glob('regression/*.jar' if args.mode=='regression' else '*.jar')
     meta = dict(dataset=fingerprint(DATA),jar=fingerprint(jar),corpus=corpus(cases),
                 startedUtc=datetime.now(timezone.utc).isoformat(),embedding='embedding-3',
                 index='legal_knowledge_index_v1',topK=5,minScore=.55)
@@ -260,7 +293,7 @@ def main():
     if args.mode=='retrieval':
         retrieval(out,cases,jar)
     else:
-        e2e(out,cases)
+        e2e(out,cases,args.mode)
 
 
 if __name__=='__main__':

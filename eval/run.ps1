@@ -1,5 +1,5 @@
 param(
-  [Parameter(Mandatory=$true)][ValidateSet('retrieval','e2e')][string]$Mode,
+  [Parameter(Mandatory=$true)][ValidateSet('retrieval','e2e','regression')][string]$Mode,
   [Parameter(Mandatory=$true)][ValidatePattern('^[a-zA-Z0-9_-]{1,64}$')][string]$Run
 )
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
@@ -19,7 +19,8 @@ if($Mode -eq 'retrieval'){
 }
 $base=(Resolve-Path '.local/mysql/mysql-8.4.10-winx64').Path
 $bin=Join-Path $base 'bin'
-$jar=(Get-Item 'backend/target/*.jar').FullName
+$jarDir=if($Mode -eq 'regression'){'backend/target/regression'}else{'backend/target'}
+$jar=(Get-Item "$jarDir/*.jar").FullName
 $target=(Resolve-Path 'backend/target').Path
 $stage=Join-Path $target ('hybrid-e2e-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage | Out-Null
@@ -114,7 +115,18 @@ try {
   $step='isolated QA evaluation'
   $env:EVAL_STAGE_PASSWORD=$mysqlPass
   $env:EVAL_ISOLATED='18081:13307'
-  python -B eval/evaluate.py e2e $out
+  if($Mode -eq 'regression'){
+    $step='verify knowledge views'
+    foreach($path in @('knowledge/documents','knowledge/chunk-refs','admin/knowledge/documents')){
+      $headers=@{}
+      if($path.StartsWith('admin/')){$headers['X-Admin-Token']=$env:VITE_ADMIN_API_TOKEN}
+      $page=Invoke-RestMethod "$address/api/$path" -Headers $headers -TimeoutSec 10
+      if(!$page.data.records.Count){throw 'empty knowledge view'}
+      "GET $path total=$($page.data.total)"
+    }
+    $step='isolated regression'
+  }
+  python -B eval/evaluate.py $Mode $out
   if($LASTEXITCODE -ne 0){throw 'QA evaluation failed'}
   $completed=$true
 }catch{

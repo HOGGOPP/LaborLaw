@@ -1,9 +1,26 @@
 import unittest
 
-from evaluate import retrieval_metrics, qa_metrics, check_citations, load_questions
+from evaluate import retrieval_metrics, qa_metrics, check_citations, load_questions, regression_pass
 
 
 class EvalTests(unittest.TestCase):
+    def test_regression_requires_both_articles_in_citations_not_just_context(self):
+        gold = next(q for q in load_questions() if q['id']=='M01')
+        refs = [dict(chunkRefId=i, documentVersionId=5) for i in (314,315)]
+        row = dict(http=200, status='COMPLETED', citationsValid=True, citations=refs,
+                   context=refs, historyVerified=True)
+        self.assertTrue(regression_pass(gold, row))
+        self.assertFalse(regression_pass(gold, dict(row, citations=refs[:1])))
+        self.assertFalse(regression_pass(gold, dict(row, citationsValid=False)))
+        self.assertFalse(regression_pass(gold, dict(row, status='INSUFFICIENT')))
+
+    def test_boundaries_require_success_without_citations(self):
+        gold = next(q for q in load_questions() if q['id']=='U02')
+        row = dict(http=200, status='INSUFFICIENT', citations=[], historyVerified=True)
+        self.assertTrue(regression_pass(gold, row))
+        self.assertFalse(regression_pass(gold, dict(row, citations=[{}])))
+        self.assertFalse(regression_pass(gold, dict(row, http=503)))
+
     def test_frozen_split(self):
         cases = load_questions()
         self.assertEqual(40, len(cases))
