@@ -59,13 +59,15 @@ public class ElasticsearchRetrievalCandidateGateway
         this.httpClient = httpClient;
     }
 
+    public List<RetrievalCandidate> search(List<Double> vector, int candidateLimit) {
+        return search(vector, new SearchSpec(candidateLimit, null, 0));
+    }
+
     @Override
-    public List<RetrievalCandidate> search(
-            List<Double> vector,
-            int candidateLimit
-    ) {
+    public List<RetrievalCandidate> search(List<Double> vector, SearchSpec spec) {
+        int candidateLimit = spec.limit();
         int expected = contentVectorDimension();
-        URI target = searchUri();
+        URI target = searchUri(spec.hybrid());
         if (!EmbeddingVectorValidator.hasExpectedDimension(vector, expected)) {
             throw new RagRetrievalException(
                     "EMBEDDING_DIMENSION_MISMATCH",
@@ -91,12 +93,21 @@ public class ElasticsearchRetrievalCandidateGateway
                         "section", "article_no", "source_url", "content",
                         "authority_level", "effective_from", "effective_to"));
         try {
+            String payload = objectMapper.writeValueAsString(body);
+            if (spec.hybrid()) {
+                Map<String, Object> lexical = Map.of(
+                        "size", candidateLimit, "_source", body.get("_source"),
+                        "query", Map.of("multi_match", Map.of(
+                                "query", spec.keywords(),
+                                "fields", List.of("content", "source_title", "section", "article_no"),
+                                "minimum_should_match", "50%")));
+                // Independent rankings in one ES request. NDJSON requires a trailing newline.
+                payload = "{}\n" + payload + "\n{}\n" + objectMapper.writeValueAsString(lexical) + "\n";
+            }
             HttpRequest.Builder builder = HttpRequest.newBuilder(target)
                     .timeout(TIMEOUT)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(
-                            objectMapper.writeValueAsString(body),
-                            StandardCharsets.UTF_8));
+                    .header("Content-Type", spec.hybrid() ? "application/x-ndjson" : "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8));
             addBasicAuth(builder);
             HttpResponse<String> response = httpClient.send(
                     builder.build(),
@@ -119,7 +130,7 @@ public class ElasticsearchRetrievalCandidateGateway
                 throw new RagRetrievalException(
                         "SEARCH_UNAVAILABLE", "search service is unavailable");
             }
-            return parseCandidates(response.body());
+            return parseResponse(response.body(), spec);
         } catch (RagRetrievalException ex) {
             throw ex;
         } catch (InterruptedException ex) {
@@ -132,39 +143,55 @@ public class ElasticsearchRetrievalCandidateGateway
         }
     }
 
-    private List<RetrievalCandidate> parseCandidates(String json) {
+    private List<RetrievalCandidate> parseResponse(String json, SearchSpec spec) {
         try {
-            JsonNode hits = objectMapper.readTree(json).path("hits").path("hits");
-            if (!hits.isArray()) {
-                throw protocolError();
-            }
-            List<RetrievalCandidate> result = new ArrayList<>();
-            for (JsonNode hit : hits) {
-                JsonNode source = hit.path("_source");
-                validateHit(hit, source);
-                result.add(new RetrievalCandidate(
-                        source.path("chunk_ref_id").longValue(),
-                        source.path("document_version_id").longValue(),
-                        hit.path("_score").doubleValue(),
-                        text(source, "source_title"),
-                        text(source, "source_label"),
-                        text(source, "section"),
-                        text(source, "article_no"),
-                        text(source, "source_url"),
-                        text(source, "content"),
-                        source.path("authority_level").intValue(),
-                        date(source, "effective_from"),
-                        date(source, "effective_to"),
-                        text(source, "document_status"),
-                        text(source, "jurisdiction_code")));
-            }
-            return List.copyOf(result);
+            JsonNode root = objectMapper.readTree(json);
+            if (!spec.hybrid()) return parseCandidates(root);
+            JsonNode responses = root.path("responses");
+            if (!responses.isArray() || responses.size() != 2) throw protocolError();
+            List<RetrievalCandidate> vectors = parseCandidates(responses.get(0)).stream()
+                    .filter(hit -> hit.score() >= spec.vectorMinScore()).toList();
+            return ReciprocalRankFusion.fuse(vectors, parseCandidates(responses.get(1)));
         } catch (RagRetrievalException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new RagRetrievalException(
-                    "SEARCH_PROTOCOL_ERROR", "search response is incompatible", ex);
+            throw protocolError();
         }
+    }
+
+    private List<RetrievalCandidate> parseCandidates(JsonNode response) {
+        int status = response.path("status").asInt(200);
+        if (response.path("timed_out").asBoolean() || response.path("_shards").path("failed").asInt() > 0
+                || status == 408 || status == 429 || status >= 500) {
+            throw new RagRetrievalException("SEARCH_UNAVAILABLE", "search service is unavailable");
+        }
+        if (status == 401 || status == 403) throw configurationError("search authentication failed");
+        if (response.has("error") || status != 200) throw protocolError();
+        JsonNode hits = response.path("hits").path("hits");
+        if (!hits.isArray()) {
+            throw protocolError();
+        }
+        List<RetrievalCandidate> result = new ArrayList<>();
+        for (JsonNode hit : hits) {
+            JsonNode source = hit.path("_source");
+            validateHit(hit, source);
+            result.add(new RetrievalCandidate(
+                    source.path("chunk_ref_id").longValue(),
+                    source.path("document_version_id").longValue(),
+                    hit.path("_score").doubleValue(),
+                    text(source, "source_title"),
+                    text(source, "source_label"),
+                    text(source, "section"),
+                    text(source, "article_no"),
+                    text(source, "source_url"),
+                    text(source, "content"),
+                    source.path("authority_level").intValue(),
+                    date(source, "effective_from"),
+                    date(source, "effective_to"),
+                    text(source, "document_status"),
+                    text(source, "jurisdiction_code")));
+        }
+        return List.copyOf(result);
     }
 
     private void validateHit(JsonNode hit, JsonNode source) {
@@ -199,7 +226,7 @@ public class ElasticsearchRetrievalCandidateGateway
     }
 
 
-    private URI searchUri() {
+    private URI searchUri(boolean hybrid) {
         RagAiProperties.Elasticsearch es = properties.getElasticsearch();
         if (es == null || !StringUtils.hasText(es.getUrl())) {
             throw configurationError("search endpoint is not configured");
@@ -224,7 +251,7 @@ public class ElasticsearchRetrievalCandidateGateway
                         "search endpoint is not configured correctly");
             }
             String base = baseUri.toString().replaceAll("/+$", "");
-            return URI.create(base + "/" + es.getKnowledgeIndex() + "/_search");
+            return URI.create(base + "/" + es.getKnowledgeIndex() + (hybrid ? "/_msearch" : "/_search"));
         } catch (RagRetrievalException ex) {
             throw ex;
         } catch (IllegalArgumentException ex) {

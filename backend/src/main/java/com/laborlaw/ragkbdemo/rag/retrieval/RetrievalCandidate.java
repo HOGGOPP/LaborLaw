@@ -18,4 +18,9 @@ public record RetrievalCandidate(
         String documentStatus,
         String jurisdictionCode
 ) {
+    RetrievalCandidate withScore(double newScore) {
+        return new RetrievalCandidate(chunkRefId, documentVersionId, newScore, sourceTitle, sourceLabel,
+                section, articleNo, sourceUrl, quote, authorityLevel, effectiveFrom, effectiveTo,
+                documentStatus, jurisdictionCode);
+    }
 }

@@ -173,7 +173,14 @@ export function useQaConversation({
   function retry() {
     if (!state.request) return Promise.resolve()
     const requestGeneration = ++generation
-    return run({ ...state.request }, requestGeneration)
+    const request = { ...state.request }
+    // A confirmed terminal failure is persisted. Reusing its ID only replays that failure.
+    // Keep the original ID when the previous request's outcome is unknown.
+    if (state.result?.status === 'FAILED'
+        && ['CHAT_UNAVAILABLE', 'CHAT_TIMEOUT', 'CHAT_RATE_LIMITED'].includes(state.result.diagnosticCode)) {
+      request.clientRequestId = createRequestId()
+    }
+    return run(request, requestGeneration)
   }
 
   function newSession() {

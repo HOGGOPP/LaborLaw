@@ -168,6 +168,36 @@ class ChatGenerationGatewayTest {
     }
 
     @Test
+    void retriesTransientStatusesWithTheSameRequestIdThenReturnsSuccess() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var ids = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        startServer(exchange -> {
+            ids.add(exchange.getRequestHeaders().getFirst("X-Request-Id"));
+            int call = attempts.incrementAndGet();
+            respond(exchange, call == 1 ? 429 : call == 2 ? 503 : 200,
+                    call < 3 ? "private provider" : successResponse());
+        });
+        var result = gateway(properties(baseUrl(), "chat-model", null)).generate(validRequest());
+        assertThat(result.rawText()).contains("answer");
+        assertThat(ids).hasSize(3).containsOnly(validRequest().requestId());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"408,3,CHAT_UNAVAILABLE","429,3,CHAT_RATE_LIMITED","503,3,CHAT_UNAVAILABLE",
+            "401,1,CHAT_PROTOCOL_ERROR","400,1,CHAT_PROTOCOL_ERROR"})
+    void stopsAtRetryLimitOrImmediatelyForPermanentFailure(int status, int expected, String code)
+            throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        startServer(exchange -> {
+            attempts.incrementAndGet();
+            respond(exchange, status, "private provider");
+        });
+        assertSafeFailure(gateway(properties(baseUrl(), "chat-model", null)), code,
+                "chat service returned a non-success status", "private provider", "question text");
+        assertThat(attempts.get()).isEqualTo(expected);
+    }
+
+    @Test
     void generateMapsNonSuccessStatusToSafeHttpError() throws Exception {
         String sensitiveProviderBody = "provider body includes top-secret-key and question text";
         startServer(503, sensitiveProviderBody);
@@ -187,6 +217,23 @@ class ChatGenerationGatewayTest {
 
         assertSafeFailure(gateway(properties(baseUrl(), "chat-model", null)), diagnostic,
                 "chat service returned a non-success status", "unsafe-provider-body", "question text");
+    }
+
+    @Test
+    void retriesNetworkAndTimeoutFailuresWithoutLeakingCauses() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        HttpClient client = new StubHttpClient() {
+            @Override
+            public <T> java.net.http.HttpResponse<T> send(java.net.http.HttpRequest request,
+                    java.net.http.HttpResponse.BodyHandler<T> handler) throws IOException {
+                if (calls.incrementAndGet() == 1) throw new IOException("private transport details");
+                throw new java.net.http.HttpTimeoutException("private transport details");
+            }
+        };
+        var gateway = new OpenAiCompatibleChatGenerationGateway(
+                properties("http://127.0.0.1:1", "chat-model", null), objectMapper, client, Duration.ofSeconds(1));
+        assertSafeFailure(gateway, "CHAT_TIMEOUT", "chat service timed out", "private transport details");
+        assertThat(calls.get()).isEqualTo(3);
     }
 
     @Test

@@ -39,7 +39,7 @@ import java.util.Set;
 
 @Service
 public class QaAnswerCompletionService {
-    static final String INSUFFICIENT_MESSAGE = "Insufficient trusted legal evidence is available to answer this question.";
+    static final String INSUFFICIENT_MESSAGE = "现有法律依据不足，暂时无法形成可靠回答。请补充关键信息后重新提问。";
     static final String REFUSED_MESSAGE = "This request cannot be answered.";
     static final String FAILED_MESSAGE = "The answer could not be completed safely.";
     private static final String PERSISTENCE_FAILURE = "QA terminal persistence failed";
@@ -87,7 +87,7 @@ public class QaAnswerCompletionService {
         if (httpStatus < 400 || httpStatus > 599) throw new IllegalArgumentException("invalid QA failure status");
         if (diagnostic == null) throw new IllegalArgumentException("diagnostic must not be null");
         return inTransaction(() -> fixedTerminal(preparation, QaAnswerStatus.FAILED,
-                FAILED_MESSAGE, null, diagnostic));
+                diagnostic.publicMessage(), null, diagnostic));
     }
 
     private QaAskResult completeInTransaction(QaAskPreparation preparation, StructuredLegalAnswer structured,

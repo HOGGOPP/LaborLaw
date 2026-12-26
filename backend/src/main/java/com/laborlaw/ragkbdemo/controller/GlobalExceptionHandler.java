@@ -52,7 +52,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(QaAskException.class)
     public ResponseEntity<ApiResponse<QaAskResultVO>> handleQaAsk(QaAskException ex) {
         return ResponseEntity.status(ex.getStatusCode())
-                .body(ApiResponse.error(ex.getStatusCode(), ex.getMessage(), QaAskController.toVo(ex.getResult())));
+                .body(ApiResponse.error(ex.getStatusCode(), QaAskController.failureMessage(ex.getResult()),
+                        QaAskController.toVo(ex.getResult())));
     }
 
     @ExceptionHandler(AdminAuthException.class)

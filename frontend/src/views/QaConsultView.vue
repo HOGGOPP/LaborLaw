@@ -9,6 +9,16 @@ const conversation = useQaConversation()
 const question = ref('')
 
 const state = conversation.state
+const failureMessage = computed(() => {
+  switch (state.result?.diagnosticCode) {
+    case 'CHAT_UNAVAILABLE': return '大模型服务暂不可用，请稍后重试。'
+    case 'CHAT_RATE_LIMITED': return '大模型请求已限流，请稍后再试。'
+    case 'CHAT_TIMEOUT': return '大模型响应超时，请稍后重试。'
+    case 'RETRIEVAL_EMBEDDING_UNAVAILABLE':
+    case 'RETRIEVAL_SEARCH_UNAVAILABLE': return '知识库检索服务暂不可用，请稍后重试。'
+    default: return '回答生成失败。'
+  }
+})
 const trimmedQuestion = computed(() => question.value.trim())
 const isWorking = computed(() => state.phase === 'submitting' || state.phase === 'generating')
 const questionLength = computed(() => trimmedQuestion.value.length)
@@ -146,14 +156,14 @@ function startNewSession() {
       role="alert"
     >
       <div>
-        <strong>回答生成失败。</strong>
-        <span>请检查服务连接后重试；如果问题持续出现，可以发起新会话。</span>
+        <strong>{{ failureMessage }}</strong>
+        <span v-if="authExpired">会话已失效，请重新发起咨询。</span>
       </div>
       <el-button data-testid="qa-retry" :icon="RefreshRight" @click="recoverFailure">{{ authExpired ? '重新发起咨询' : '重试本次问题' }}</el-button>
     </section>
 
     <section
-      v-if="state.result?.answer"
+      v-if="state.result?.answer && state.phase !== 'failed'"
       class="qa-result-grid"
       data-testid="qa-answer"
     >

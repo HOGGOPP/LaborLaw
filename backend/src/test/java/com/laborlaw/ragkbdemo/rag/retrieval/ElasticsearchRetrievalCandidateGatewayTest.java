@@ -57,6 +57,50 @@ class ElasticsearchRetrievalCandidateGatewayTest {
     }
 
     @Test
+    void hybridUsesBothSearchesAndKeepsRawRrfScoresBelowVectorThreshold() throws Exception {
+        AtomicReference<String> path = new AtomicReference<>();
+        AtomicReference<String> body = new AtomicReference<>();
+        String response = "{\"responses\":[" + SUCCESS_RESPONSE + "," + SUCCESS_RESPONSE + "]}";
+        var gateway = gateway(200, response, path, body);
+        var service = new LegalRetrievalService(new EmbeddingGateway() {
+            public List<Double> embed(String question) { return List.of(.1, .2); }
+            public int expectedDimension() { return 2; }
+        }, gateway);
+        var result = service.retrieve(new RagRetrievalRequest(
+                "申请材料", 5, .55, "CN", java.time.LocalDate.of(2026, 12, 26)));
+        assertThat(path.get()).endsWith("/_msearch");
+        assertThat(body.get()).endsWith("\n").contains("knn", "multi_match", "申请材料");
+        var lines = body.get().lines().toList();
+        assertThat(lines).hasSize(4);
+        assertThat(lines.get(3)).contains("content", "source_title", "section", "article_no");
+        assertThat(result.hits()).singleElement().satisfies(hit ->
+                assertThat(hit.score()).isEqualTo(2.0 / 61));
+    }
+
+    @Test
+    void rejectsPartialMultiSearchWithoutDisclosingProviderBody() throws Exception {
+        String response = "{\"responses\":[" + SUCCESS_RESPONSE
+                + ",{\"status\":503,\"error\":\"private upstream\"}]}";
+        var gateway = gateway(200, response, new AtomicReference<>(), new AtomicReference<>());
+        assertThatThrownBy(() -> gateway.search(List.of(.1, .2),
+                new RetrievalCandidateGateway.SearchSpec(5, "private question", .55)))
+                .isInstanceOf(RagRetrievalException.class)
+                .hasMessageNotContaining("private")
+                .extracting(ex -> ((RagRetrievalException) ex).getDiagnosticCode())
+                .isEqualTo("SEARCH_UNAVAILABLE");
+    }
+
+    @Test
+    void lexicalOnlyHitSurvivesWhenVectorBelowThreshold() throws Exception {
+        String response = "{\"responses\":[" + SUCCESS_RESPONSE.replace("0.91", "0.2")
+                + "," + SUCCESS_RESPONSE.replace("0.91", "24.5") + "]}";
+        var gateway = gateway(200, response, new AtomicReference<>(), new AtomicReference<>());
+        var result = gateway.search(List.of(.1, .2),
+                new RetrievalCandidateGateway.SearchSpec(5, "申请", .55));
+        assertThat(result).singleElement().satisfies(c -> assertThat(c.score()).isEqualTo(1.0 / 61));
+    }
+
+    @Test
     void sendsKnnRequestAndParsesCandidates() throws Exception {
         AtomicReference<String> capturedPath = new AtomicReference<>();
         AtomicReference<String> capturedBody = new AtomicReference<>();
