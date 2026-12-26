@@ -1,18 +1,25 @@
 package com.laborlaw.ragkbdemo.rag.retrieval;
 
+import com.laborlaw.ragkbdemo.config.RetrievalProperties;
 import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 @Service
 public class LegalRetrievalService {
+    private static final Logger LOG = LoggerFactory.getLogger(LegalRetrievalService.class);
     private static final int CANDIDATE_MULTIPLIER = 4;
     private static final int MAX_CANDIDATES = 40;
     private static final Set<String> DEGRADED_CODES = Set.of(
@@ -20,11 +27,19 @@ public class LegalRetrievalService {
 
     private final EmbeddingGateway embeddingGateway;
     private final RetrievalCandidateGateway candidateGateway;
+    private final RetrievalProperties properties;
 
+    LegalRetrievalService(EmbeddingGateway embedding, RetrievalCandidateGateway candidates) {
+        this(embedding, candidates, new RetrievalProperties());
+    }
+
+    @Autowired
     public LegalRetrievalService(
             EmbeddingGateway embeddingGateway,
-            RetrievalCandidateGateway candidateGateway
+            RetrievalCandidateGateway candidateGateway,
+            RetrievalProperties properties
     ) {
+        this.properties = properties;
         this.embeddingGateway = embeddingGateway;
         this.candidateGateway = candidateGateway;
     }
@@ -50,20 +65,24 @@ public class LegalRetrievalService {
         vector = List.copyOf(vector);
 
 
+        boolean hybrid = properties.getMode() == RetrievalProperties.Mode.HYBRID;
         List<RetrievalCandidate> candidates;
         try {
             int candidateLimit = Math.min(
                     MAX_CANDIDATES, request.topK() * CANDIDATE_MULTIPLIER);
-            candidates = candidateGateway.search(vector, candidateLimit);
+            candidates = candidateGateway.search(vector, new RetrievalCandidateGateway.SearchSpec(
+                    candidateLimit, hybrid ? request.question() : null, request.minScore()));
         } catch (RagRetrievalException ex) {
             return degradeOrRethrow(ex);
         }
 
-        Set<Long> versions = new HashSet<>();
+        Map<Long, Integer> counts = new HashMap<>();
+        Set<Long> chunkIds = new HashSet<>();
         Set<String> normalizedQuotes = new HashSet<>();
         List<RetrievalCandidate> accepted = new ArrayList<>();
         candidates.stream()
-                .filter(candidate -> candidate.score() >= request.minScore())
+                // Hybrid scores are reciprocal ranks. Apply the vector threshold before fusion.
+                .filter(candidate -> hybrid || candidate.score() >= request.minScore())
                 .filter(candidate -> "PUBLISHED".equalsIgnoreCase(
                         candidate.documentStatus()))
                 .filter(candidate -> request.jurisdictionCode().equalsIgnoreCase(
@@ -75,9 +94,12 @@ public class LegalRetrievalService {
                 .sorted(candidateOrder())
                 .forEach(candidate -> {
                     String normalizedQuote = normalizeQuote(candidate.quote());
-                    if (!versions.contains(candidate.documentVersionId())
+                    Long version = candidate.documentVersionId();
+                    if (counts.getOrDefault(version, 0) < properties.getMaxChunksPerVersion()
+                            && !chunkIds.contains(candidate.chunkRefId())
                             && !normalizedQuotes.contains(normalizedQuote)) {
-                        versions.add(candidate.documentVersionId());
+                        counts.merge(version, 1, Integer::sum);
+                        chunkIds.add(candidate.chunkRefId());
                         normalizedQuotes.add(normalizedQuote);
                         accepted.add(candidate);
                     }
@@ -87,6 +109,8 @@ public class LegalRetrievalService {
                 .limit(request.topK())
                 .map(this::toHit)
                 .toList();
+        LOG.info("retrieval mode={} chunkIds={}", properties.getMode().name().toLowerCase(Locale.ROOT),
+                hits.stream().map(RagRetrievalHit::chunkRefId).toList());
         return RagRetrievalResult.success(hits);
     }
 
@@ -99,12 +123,10 @@ public class LegalRetrievalService {
 
     private Comparator<RetrievalCandidate> candidateOrder() {
         return Comparator
-                .comparing(
+                .comparingDouble(RetrievalCandidate::score).reversed()
+                .thenComparing(
                         RetrievalCandidate::authorityLevel,
                         Comparator.nullsLast(Integer::compareTo))
-                .thenComparing(
-                        RetrievalCandidate::score,
-                        Comparator.reverseOrder())
                 .thenComparing(
                         RetrievalCandidate::chunkRefId,
                         Comparator.nullsLast(Long::compareTo));

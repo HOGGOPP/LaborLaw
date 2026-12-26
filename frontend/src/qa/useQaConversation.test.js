@@ -299,6 +299,21 @@ describe('useQaConversation', () => {
     expect(conversation.state).toMatchObject({ phase: 'failed', result: failedResult })
     expect(conversation.state.error.message).toBe('QA_PERSISTENCE')
   })
+  it('starts a fresh generation after a confirmed terminal chat failure', async () => {
+    const api = { askQuestion: vi.fn()
+      .mockRejectedValueOnce({ response: { status: 503, data: { data: {
+        status: 'FAILED', diagnosticCode: 'CHAT_TIMEOUT', sessionId: SESSION_ID,
+        sessionToken: TOKEN, answerId: ANSWER_ID
+      } } } })
+      .mockResolvedValueOnce({ status: 'COMPLETED', sessionId: SESSION_ID, answer: completedAnswer() }) }
+    const conversation = makeConversation(api, makeStore(), { createRequestId: sequentialRequestIds() })
+    await conversation.submit('测试问题')
+    await conversation.retry()
+    expect(api.askQuestion.mock.calls[1][0].clientRequestId)
+      .not.toBe(api.askQuestion.mock.calls[0][0].clientRequestId)
+    expect(api.askQuestion).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: SESSION_ID }), TOKEN)
+  })
+
   it('reuses the failed request id for manual retry', async () => {
     const api = { askQuestion: vi.fn()
       .mockRejectedValueOnce({ response: { status: 503, data: { code: 503, data: { status: 'FAILED', sessionId: SESSION_ID, sessionToken: TOKEN, answerId: ANSWER_ID } } } })

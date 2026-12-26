@@ -52,6 +52,25 @@ class QaAskServiceTest {
   verify(completion).insufficient(any());
   verify(completion,never()).fail(any(),any(),anyInt());
  }
+ @Test void promptsForDirectSupportAndMapsExplicitAbstentionWithoutPersistingACitation() {
+  var realParser = new StructuredLegalAnswerParser(new ObjectMapper());
+  service = new QaAskService(preparation, policy, retrieval, contextFactory, chat, realParser, completion, properties);
+  when(policy.evaluate(anyString())).thenReturn(QaQuestionPolicy.Decision.CONTINUE);
+  when(retrieval.retrieve(any())).thenReturn(RagRetrievalResult.success(List.of(hit())));
+  when(contextFactory.create(any())).thenReturn(context());
+  String abstain = """
+    {"conclusionSummary":"INSUFFICIENT","claims":[],"actionSteps":[],"evidenceChecklist":[],"cautions":[]}
+    """;
+  when(chat.generate(any())).thenReturn(new ChatGenerationResponse(abstain,"m","stop",0,0));
+  when(completion.insufficient(any())).thenReturn(result(QaAnswerStatus.INSUFFICIENT,false,null));
+  assertThat(service.ask(command).status()).isEqualTo(QaAnswerStatus.INSUFFICIENT);
+  var sent = ArgumentCaptor.forClass(ChatGenerationRequest.class);
+  verify(chat).generate(sent.capture());
+  assertThat(sent.getValue().systemPrompt()).contains("prompt", "INSUFFICIENT", "原则性规定",
+          "具体数值", "地区", "CONCLUSION", "citationNos");
+  verify(completion,never()).complete(any(),any(),any(),any(),any());
+ }
+
  @Test void citedConclusionCompletesWithTheRealParser() {
   StructuredLegalAnswerParser realParser=new StructuredLegalAnswerParser(new ObjectMapper());
   service=new QaAskService(preparation,policy,retrieval,contextFactory,chat,realParser,completion,properties);

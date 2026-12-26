@@ -341,7 +341,7 @@ Expected: command exits successfully.
 Run:
 
 ```powershell
-rg -n "维修工单|eos_repair_order|kb_qa_log|kb_qa_reference|group_code|G01|TBD|TODO|填入真实|12181168" `
+rg -n "维修工单|eos_repair_order|kb_qa_log|kb_qa_reference|group_code|G01|TBD|TODO|填入真实|DB_PASSWORD:\S+" `
   'D:\AI_project\course-materials-laborlaw'
 ```
 

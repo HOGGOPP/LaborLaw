@@ -1,5 +1,6 @@
 package com.laborlaw.ragkbdemo.rag.retrieval;
 
+import com.laborlaw.ragkbdemo.config.RetrievalProperties;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
@@ -37,7 +38,44 @@ class LegalRetrievalServiceTest {
 
         assertThat(result.degraded()).isFalse();
         assertThat(result.hits()).extracting(RagRetrievalHit::chunkRefId)
-                .containsExactly(2L, 3L);
+                .containsExactly(3L, 2L);
+    }
+
+    @Test
+    void acceptsCustomCapAndBreaksScoreTiesByAuthority() {
+        RetrievalProperties config = new RetrievalProperties();
+        assertThatThrownBy(() -> config.setMaxChunksPerVersion(0))
+                .isInstanceOf(IllegalArgumentException.class);
+        config.setMaxChunksPerVersion(1);
+        LegalRetrievalService service = new LegalRetrievalService(
+                embedding(List.of(0.1, 0.2), 2), (vector, limit) -> List.of(
+                candidate(1, 5, .9, 5, "PUBLISHED", "CN", null, null, "first"),
+                candidate(2, 5, .9, 1, "PUBLISHED", "CN", null, null, "second")), config);
+        assertThat(service.retrieve(request()).hits()).extracting(RagRetrievalHit::chunkRefId)
+                .containsExactly(2L);
+    }
+
+    @Test
+    void reciprocalRanksAccumulateOncePerRouteAndOrderSharedHitFirst() {
+        var a = candidate(1, 5, .95, 1, "PUBLISHED", "CN", null, null, "a");
+        var b = candidate(2, 5, .67, 5, "PUBLISHED", "CN", null, null, "b");
+        var c = candidate(3, 6, 99, 1, "PUBLISHED", "CN", null, null, "c");
+        var result = ReciprocalRankFusion.fuse(List.of(a, a, b), List.of(c, b));
+        assertThat(result).extracting(RetrievalCandidate::chunkRefId).containsExactly(2L, 1L, 3L);
+        assertThat(result).extracting(RetrievalCandidate::score)
+                .containsExactly(2.0 / 62, 1.0 / 61, 1.0 / 61);
+    }
+
+    @Test
+    void vectorOnlyPassesNoKeywordsAndHonorsMinScore() {
+        var config = new RetrievalProperties();
+        config.setMode(RetrievalProperties.Mode.VECTOR_ONLY);
+        var service = new LegalRetrievalService(embedding(List.of(.1,.2), 2), (v, spec) -> {
+            assertThat(spec.hybrid()).isFalse();
+            assertThat(spec.limit()).isEqualTo(20);
+            return List.of(candidate(1, 5, .59, 1, "PUBLISHED", "CN", null, null, "a"));
+        }, config);
+        assertThat(service.retrieve(request()).hits()).isEmpty();
     }
 
     @Test
@@ -108,7 +146,7 @@ class LegalRetrievalServiceTest {
     }
 
     @Test
-    void rejectsDifferentQuoteFromAnAlreadyAcceptedVersion() {
+    void keepsDifferentClausesOfOneVersion() {
         LegalRetrievalService service = new LegalRetrievalService(
                 embedding(List.of(0.1, 0.2), 2),
                 (vector, limit) -> List.of(
@@ -121,7 +159,21 @@ class LegalRetrievalServiceTest {
                 new RagRetrievalRequest("wage question", 5, 0.6, "CN", AS_OF));
 
         assertThat(result.hits()).extracting(RagRetrievalHit::chunkRefId)
-                .containsExactly(1L);
+                .containsExactly(1L, 2L);
+    }
+
+    @Test
+    void ranksByScoreAndCountsOnlyUniqueChunksTowardsDefaultVersionCap() {
+        LegalRetrievalService service = new LegalRetrievalService(
+                embedding(List.of(0.1, 0.2), 2), (vector, limit) -> List.of(
+                candidate(1, 1, .65, 1, "PUBLISHED", "CN", null, null, "other"),
+                candidate(314, 5, .96, 5, "PUBLISHED", "CN", null, null, "第十七条"),
+                candidate(314, 5, .95, 5, "PUBLISHED", "CN", null, null, "duplicate id"),
+                candidate(315, 5, .94, 5, "PUBLISHED", "CN", null, null, "第十八条"),
+                candidate(316, 5, .93, 5, "PUBLISHED", "CN", null, null, "第十九条"),
+                candidate(317, 5, .92, 5, "PUBLISHED", "CN", null, null, "第二十条")));
+        assertThat(service.retrieve(request()).hits()).extracting(RagRetrievalHit::chunkRefId)
+                .containsExactly(314L, 315L, 316L, 1L);
     }
 
     @Test

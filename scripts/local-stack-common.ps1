@@ -284,6 +284,8 @@ function Invoke-WithBackendEnvironment([scriptblock]$Action) {
         'RAG_AI_CHAT_MODEL',
         'RAG_AI_CHAT_STRUCTURED_OUTPUT_MODE',
         'RAG_QA_TOP_K',
+        'RAG_RETRIEVAL_MODE',
+        'RAG_RETRIEVAL_MAX_CHUNKS_PER_VERSION',
         'RAG_QA_MIN_SCORE',
         'RAG_QA_MAX_QUOTE_CHARS',
         'RAG_QA_MAX_CONTEXT_CHARS',

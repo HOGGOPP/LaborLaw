@@ -15,6 +15,15 @@ import java.util.function.Supplier;
 
 @Service
 public class QaAskService {
+ private static final String EVIDENCE_RULES = """
+
+   先逐项核对用户的核心问题与编号证据。仅主题相似、仅有施行日期或原则性规定，不能证明具体结论。
+   若询问具体数值、地区标准、年份或特定情形，证据必须直接支持相应范围和答案。仅介绍制度、制定权限或建议另行查询均不能代替答案。
+   任一核心问题缺少直接依据时，禁止用常识、推测或拼凑引用作答，必须只返回：
+   {"conclusionSummary":"INSUFFICIENT","claims":[],"actionSteps":[],"evidenceChecklist":[],"cautions":[]}
+   多条证据可以共同回答复合问题。依据充分时，conclusionSummary 要回答各问，逐项给出 CONCLUSION，
+   citationNos 填入直接支持该项结论的证据编号，不填法条号或片段 ID。
+   """;
  private static final String FAILED_MESSAGE = "The answer could not be completed safely.";
  private final QaAskPreparationService preparationService; private final QaQuestionPolicy policy;
  private final LegalRetrievalService retrievalService; private final EvidenceContextFactory contextFactory;
@@ -40,7 +49,9 @@ public class QaAskService {
   try { context=contextFactory.create(retrieval.hits()); } catch (IllegalArgumentException ex) { throw failure(prep,QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE,503); }
   if (context.blocks().isEmpty()) return terminal(prep, () -> completionService.insufficient(prep));
   Instant started=Instant.now(); ChatGenerationResponse generated;
-  try { generated=chatGateway.generate(new ChatGenerationRequest(prep.promptTemplate(),prep.redactedQuestion(),context.blocks().stream().map(EvidenceContext.Block::renderedText).toList(),parser.responseSchema(),prep.answerId())); }
+  try { generated=chatGateway.generate(new ChatGenerationRequest(prep.promptTemplate() + EVIDENCE_RULES,
+    prep.redactedQuestion(),context.blocks().stream().map(EvidenceContext.Block::renderedText).toList(),
+    parser.responseSchema(),prep.answerId())); }
   catch (ChatGenerationException ex) { QaAskDiagnostic diagnostic = chatDiagnostic(ex.getDiagnosticCode()); throw failure(prep,diagnostic,chatStatus(diagnostic)); }
   StructuredLegalAnswer answer;
   try { answer=parser.parse(generated.rawText(),context); }

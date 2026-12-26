@@ -1,5 +1,16 @@
 # Backend output and local configuration
-backend/target/
+**/target/
+*.jar
+*.war
+*.class
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+__pycache__/
+*.pyc
+config/dev.env.ps1
 backend/.mvn/
 backend/src/main/resources/application-local.yml
 **/application-local.yml

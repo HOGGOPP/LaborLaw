@@ -70,6 +70,20 @@ class QaAskControllerTest {
   mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body(null,"CN"))).andExpect(status().isBadGateway()).andExpect(jsonPath("$.data.diagnosticCode").value("ANSWER_STRUCTURE_INVALID"));
  }
 
+ @org.junit.jupiter.params.ParameterizedTest
+ @org.junit.jupiter.params.provider.CsvSource({"CHAT_UNAVAILABLE,大模型服务暂不可用","CHAT_TIMEOUT,大模型响应超时","CHAT_RATE_LIMITED,大模型请求已限流"})
+ void presentsFixedChineseChatFailures(String diagnostic, String expected) throws Exception {
+  QaAskResult failure = new QaAskResult(SID,null,AID,QaAnswerStatus.FAILED,"private provider",List.of(),List.of(),List.of(),
+    StructuredLegalAnswer.FIXED_DISCLAIMER,List.of(),true,diagnostic);
+  when(service.ask(any())).thenThrow(new QaAskException(503,diagnostic,QaAskException.MESSAGE,failure));
+  mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body(null,"CN")))
+   .andExpect(status().isServiceUnavailable())
+   .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(expected)))
+   .andExpect(jsonPath("$.data.answer.conclusionSummary").value(org.hamcrest.Matchers.containsString(expected)))
+   .andExpect(jsonPath("$.data.diagnosticCode").value(diagnostic))
+   .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private provider"))));
+ }
+
  @Test void mapsForbiddenAnd503WithOnlyPublicResult() throws Exception {
   when(service.ask(any())).thenThrow(new ApiOperationException(403,"Forbidden"));
   mvc.perform(post("/api/qa/ask").contentType(MediaType.APPLICATION_JSON).content(body(null,"CN"))).andExpect(status().isForbidden()).andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));

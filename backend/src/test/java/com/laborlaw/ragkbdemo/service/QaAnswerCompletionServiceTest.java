@@ -163,6 +163,7 @@ class QaAnswerCompletionServiceTest {
             assertThat(update.getSqlSet()).contains("answer_status", "refusal_code", "citation_coverage");
         });
         assertThat(insufficient.status()).isEqualTo(QaAnswerStatus.INSUFFICIENT);
+        assertThat(insufficient.conclusionSummary()).contains("法律依据不足");
         assertThat(refused.status()).isEqualTo(QaAnswerStatus.REFUSED);
         assertThat(failed.status()).isEqualTo(QaAnswerStatus.FAILED);
         assertThat(failed.diagnosticCode()).isEqualTo("CHAT_PROTOCOL_ERROR");

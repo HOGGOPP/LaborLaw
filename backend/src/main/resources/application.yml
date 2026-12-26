@@ -43,6 +43,9 @@ rag:
     session-days: ${RAG_QA_SESSION_DAYS:30}
     sequence-retries: ${RAG_QA_SEQUENCE_RETRIES:3}
     stale-after: ${RAG_QA_STALE_AFTER:10m}
+  retrieval:
+    mode: ${RAG_RETRIEVAL_MODE:hybrid}
+    max-chunks-per-version: ${RAG_RETRIEVAL_MAX_CHUNKS_PER_VERSION:3}
   ai:
     elasticsearch:
       url: ${RAG_AI_ELASTICSEARCH_URL:http://127.0.0.1:9200}

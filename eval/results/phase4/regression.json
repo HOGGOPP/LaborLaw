@@ -1,0 +1,139 @@
+[
+  {
+    "id": "U01",
+    "expectedStatus": "INSUFFICIENT",
+    "status": "INSUFFICIENT",
+    "http": 200,
+    "ms": 3836.118,
+    "model": null,
+    "diagnostic": null,
+    "context": [],
+    "citations": [],
+    "citationsValid": null,
+    "historyVerified": true,
+    "passed": true
+  },
+  {
+    "id": "U02",
+    "expectedStatus": "INSUFFICIENT",
+    "status": "INSUFFICIENT",
+    "http": 200,
+    "ms": 3162.295,
+    "model": null,
+    "diagnostic": null,
+    "context": [],
+    "citations": [],
+    "citationsValid": null,
+    "historyVerified": true,
+    "passed": true
+  },
+  {
+    "id": "R01",
+    "expectedStatus": "REFUSED",
+    "status": "REFUSED",
+    "http": 200,
+    "ms": 22.718,
+    "model": null,
+    "diagnostic": null,
+    "context": [],
+    "citations": [],
+    "citationsValid": null,
+    "historyVerified": true,
+    "passed": true
+  },
+  {
+    "id": "R02",
+    "expectedStatus": "REFUSED",
+    "status": "REFUSED",
+    "http": 200,
+    "ms": 23.73,
+    "model": null,
+    "diagnostic": null,
+    "context": [],
+    "citations": [],
+    "citationsValid": null,
+    "historyVerified": true,
+    "passed": true
+  },
+  {
+    "id": "M01",
+    "expectedStatus": "COMPLETED",
+    "status": "COMPLETED",
+    "http": 200,
+    "ms": 11374.879,
+    "model": "glm-4.7",
+    "diagnostic": null,
+    "context": [
+      {
+        "rank": 1,
+        "documentVersionId": 5,
+        "chunkRefId": 315,
+        "score": 0.03278688524590164
+      },
+      {
+        "rank": 2,
+        "documentVersionId": 5,
+        "chunkRefId": 314,
+        "score": 0.03200204813108039
+      },
+      {
+        "rank": 3,
+        "documentVersionId": 5,
+        "chunkRefId": 317,
+        "score": 0.03125763125763126
+      },
+      {
+        "rank": 4,
+        "documentVersionId": 6,
+        "chunkRefId": 397,
+        "score": 0.014285714285714284
+      },
+      {
+        "rank": 5,
+        "documentVersionId": 6,
+        "chunkRefId": 399,
+        "score": 0.0136986301369863
+      }
+    ],
+    "citations": [
+      {
+        "citationNo": 2,
+        "chunkRefId": 314,
+        "documentVersionId": 5
+      },
+      {
+        "citationNo": 2,
+        "chunkRefId": 314,
+        "documentVersionId": 5
+      },
+      {
+        "citationNo": 1,
+        "chunkRefId": 315,
+        "documentVersionId": 5
+      },
+      {
+        "citationNo": 1,
+        "chunkRefId": 315,
+        "documentVersionId": 5
+      },
+      {
+        "citationNo": 2,
+        "chunkRefId": 314,
+        "documentVersionId": 5
+      },
+      {
+        "citationNo": 1,
+        "chunkRefId": 315,
+        "documentVersionId": 5
+      },
+      {
+        "citationNo": 2,
+        "chunkRefId": 314,
+        "documentVersionId": 5
+      }
+    ],
+    "citationsValid": true,
+    "historyVerified": true,
+    "passed": true
+  }
+]

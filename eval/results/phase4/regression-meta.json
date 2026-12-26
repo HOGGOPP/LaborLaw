@@ -1,0 +1,10 @@
+{
+  "dataset": "51eb328bfad59c60a21d39c1ee961be8bd48d9fe8c4653cd6edc27ba76de2650",
+  "jar": "3d73ad3c37ca6974b35bb1cd1cd785e50edb6adfb3ae3d99d40d468d0fd51404",
+  "corpus": "0d503fcbc7aed0bdc5621dcf1baa1aba81e87e4513cc8a281b35b81e135d6fa2",
+  "startedUtc": "2026-12-26T10:55:42.116446+00:00",
+  "embedding": "embedding-3",
+  "index": "legal_knowledge_index_v1",
+  "topK": 5,
+  "minScore": 0.55
+}

@@ -67,6 +67,21 @@ describe('QaConsultView', () => {
     expect(submit.attributes('disabled')).toBeDefined()
   })
 
+  it.each([
+    ['CHAT_UNAVAILABLE', '大模型服务暂不可用'],
+    ['CHAT_RATE_LIMITED', '大模型请求已限流'],
+    ['CHAT_TIMEOUT', '大模型响应超时']
+  ])('uses a safe message for %s', (diagnosticCode, expected) => {
+    harness.conversation.state.phase = 'failed'
+    harness.conversation.state.result = {
+      status: 'FAILED', diagnosticCode, answer: { conclusionSummary: 'private provider' }
+    }
+    const wrapper = mountView()
+    expect(wrapper.get('[data-testid="qa-failed"]').text()).toContain(expected)
+    expect(wrapper.text()).not.toContain('private provider')
+    expect(wrapper.find('[data-testid="qa-insufficient"]').exists()).toBe(false)
+  })
+
   it('gives the question textarea a durable accessible name', () => {
     const wrapper = mountView()
 
