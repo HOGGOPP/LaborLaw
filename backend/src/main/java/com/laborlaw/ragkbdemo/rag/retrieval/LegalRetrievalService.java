@@ -1,5 +1,7 @@
 package com.laborlaw.ragkbdemo.rag.retrieval;
 
+import com.laborlaw.ragkbdemo.agent.api.RequestBudget;
+import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.config.RetrievalProperties;
 import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -8,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.text.Normalizer;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -16,6 +19,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+
+import static com.laborlaw.ragkbdemo.rag.retrieval.RetrievalCandidateGateway.checkBudget;
 
 @Service
 public class LegalRetrievalService {
@@ -28,29 +33,52 @@ public class LegalRetrievalService {
     private final EmbeddingGateway embeddingGateway;
     private final RetrievalCandidateGateway candidateGateway;
     private final RetrievalProperties properties;
+    private final QaAskProperties qa;
 
     LegalRetrievalService(EmbeddingGateway embedding, RetrievalCandidateGateway candidates) {
         this(embedding, candidates, new RetrievalProperties());
+    }
+
+    public LegalRetrievalService(
+            EmbeddingGateway embeddingGateway,
+            RetrievalCandidateGateway candidateGateway,
+            RetrievalProperties properties
+    ) {
+        this(embeddingGateway, candidateGateway, properties, new QaAskProperties());
     }
 
     @Autowired
     public LegalRetrievalService(
             EmbeddingGateway embeddingGateway,
             RetrievalCandidateGateway candidateGateway,
-            RetrievalProperties properties
+            RetrievalProperties properties,
+            QaAskProperties qa
     ) {
         this.properties = properties;
+        this.qa = qa;
         this.embeddingGateway = embeddingGateway;
         this.candidateGateway = candidateGateway;
     }
 
+    public RagRetrievalResult retrieve(String question, String jurisdictionCode, LocalDate asOfDate,
+                                       RequestBudget budget) {
+        return retrieve(new RagRetrievalRequest(question, qa.getTopK(), qa.getMinScore(),
+                jurisdictionCode, asOfDate), budget);
+    }
+
     public RagRetrievalResult retrieve(RagRetrievalRequest request) {
+        return retrieve(request, null);
+    }
+
+    public RagRetrievalResult retrieve(RagRetrievalRequest request, RequestBudget budget) {
+        checkBudget(budget);
         List<Double> vector;
         try {
             vector = embeddingGateway.embed(request.question());
         } catch (RagRetrievalException ex) {
-            return degradeOrRethrow(ex);
+            return degradeOrRethrow(ex, budget);
         }
+        checkBudget(budget);
         int expected = embeddingGateway.expectedDimension();
         if (!EmbeddingVectorValidator.hasExpectedDimension(vector, expected)) {
             throw new RagRetrievalException(
@@ -64,16 +92,17 @@ public class LegalRetrievalService {
         }
         vector = List.copyOf(vector);
 
-
         boolean hybrid = properties.getMode() == RetrievalProperties.Mode.HYBRID;
         List<RetrievalCandidate> candidates;
         try {
             int candidateLimit = Math.min(
                     MAX_CANDIDATES, request.topK() * CANDIDATE_MULTIPLIER);
-            candidates = candidateGateway.search(vector, new RetrievalCandidateGateway.SearchSpec(
-                    candidateLimit, hybrid ? request.question() : null, request.minScore()));
+            var spec = new RetrievalCandidateGateway.SearchSpec(
+                    candidateLimit, hybrid ? request.question() : null, request.minScore());
+            candidates = budget == null ? candidateGateway.search(vector, spec)
+                    : candidateGateway.search(vector, spec, budget);
         } catch (RagRetrievalException ex) {
-            return degradeOrRethrow(ex);
+            return degradeOrRethrow(ex, budget);
         }
 
         Map<Long, Integer> counts = new HashMap<>();
@@ -109,12 +138,14 @@ public class LegalRetrievalService {
                 .limit(request.topK())
                 .map(this::toHit)
                 .toList();
+        checkBudget(budget);
         LOG.info("retrieval mode={} chunkIds={}", properties.getMode().name().toLowerCase(Locale.ROOT),
                 hits.stream().map(RagRetrievalHit::chunkRefId).toList());
         return RagRetrievalResult.success(hits);
     }
 
-    private RagRetrievalResult degradeOrRethrow(RagRetrievalException ex) {
+    private RagRetrievalResult degradeOrRethrow(RagRetrievalException ex, RequestBudget budget) {
+        checkBudget(budget);
         if (DEGRADED_CODES.contains(ex.getDiagnosticCode())) {
             return RagRetrievalResult.degraded(ex.getDiagnosticCode());
         }

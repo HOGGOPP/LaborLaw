@@ -1,16 +1,109 @@
 package com.laborlaw.ragkbdemo.rag.retrieval;
 
+import com.laborlaw.ragkbdemo.agent.api.RequestBudget;
 import com.laborlaw.ragkbdemo.config.RetrievalProperties;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeanUtils;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
 
 class LegalRetrievalServiceTest {
     private static final LocalDate AS_OF = LocalDate.of(2026, 7, 24);
+
+    @Test
+    void forwardsTheOriginalQuestionAndSameBudgetAndKeepsDefaultLimits() {
+        var budget = RequestBudget.start(Duration.ofSeconds(30));
+        String question = "没有签劳动合同，应如何维权？".repeat(8);
+        var embedding = mock(EmbeddingGateway.class);
+        when(embedding.embed(question)).thenReturn(List.of(.1, .2));
+        when(embedding.expectedDimension()).thenReturn(2);
+        var candidates = mock(RetrievalCandidateGateway.class);
+        var spec = new RetrievalCandidateGateway.SearchSpec(20, question, .55);
+        when(candidates.search(List.of(.1, .2), spec, budget)).thenReturn(List.of(
+                candidate(1, 1, .09, 1, "PUBLISHED", "CN", AS_OF, AS_OF, "a"),
+                candidate(2, 1, .08, 1, "PUBLISHED", "CN", null, null, "b"),
+                candidate(3, 1, .07, 1, "PUBLISHED", "CN", null, null, "c"),
+                candidate(4, 1, .06, 1, "PUBLISHED", "CN", null, null, "d"),
+                candidate(5, 2, .05, 1, "PUBLISHED", "CN", null, null, "e"),
+                candidate(6, 2, .04, 1, "PUBLISHED", "CN", null, null, "f"),
+                candidate(7, 2, .03, 1, "PUBLISHED", "CN", null, null, "g")));
+        var service = new LegalRetrievalService(embedding, candidates);
+
+        var result = service.retrieve(question, "CN", AS_OF, budget);
+
+        assertThat(result.hits()).extracting(RagRetrievalHit::chunkRefId).containsExactly(1L, 2L, 3L, 5L, 6L);
+        verify(embedding).embed(question);
+        verify(candidates).search(List.of(.1, .2), spec, budget);
+    }
+
+    @Test
+    void skipsEmbeddingAndSearchWhenLessThanAMillisecondRemains() {
+        var embedding = mock(EmbeddingGateway.class);
+        var candidates = mock(RetrievalCandidateGateway.class);
+        var service = new LegalRetrievalService(embedding, candidates);
+        var budget = RequestBudget.start(Duration.ofNanos(1));
+
+        assertThatThrownBy(() -> service.retrieve(request(), budget))
+                .isInstanceOfSatisfying(RagRetrievalException.class,
+                        ex -> assertThat(ex.getDiagnosticCode()).isEqualTo("SEARCH_TIMEOUT"));
+        verifyNoInteractions(embedding, candidates);
+    }
+
+    @Test
+    void stopsAfterEmbeddingIfItUsedUpTheBudget() throws Exception {
+        var nanos = new AtomicLong();
+        var budget = budgetWithClock(Duration.ofSeconds(1), nanos::get);
+        var embedding = mock(EmbeddingGateway.class);
+        when(embedding.embed(anyString())).thenAnswer(call -> {
+            nanos.set(Duration.ofSeconds(1).toNanos());
+            return List.of(.1, .2);
+        });
+        when(embedding.expectedDimension()).thenReturn(2);
+        var candidates = mock(RetrievalCandidateGateway.class);
+        var service = new LegalRetrievalService(embedding, candidates);
+
+        assertThatThrownBy(() -> service.retrieve(request(), budget))
+                .isInstanceOfSatisfying(RagRetrievalException.class,
+                        ex -> assertThat(ex.getDiagnosticCode()).isEqualTo("SEARCH_TIMEOUT"));
+        verifyNoInteractions(candidates);
+    }
+
+    static RequestBudget budgetWithClock(Duration total, LongSupplier nanos) throws NoSuchMethodException {
+        return BeanUtils.instantiateClass(RequestBudget.class.getDeclaredConstructor(
+                Duration.class, LongSupplier.class), total, nanos);
+    }
+
+    @Test
+    void neverRetriesAnOutageAtTheServiceLayer() {
+        var budget = RequestBudget.start(Duration.ofSeconds(30));
+        var candidates = mock(RetrievalCandidateGateway.class);
+        when(candidates.search(anyList(), any(), same(budget)))
+                .thenThrow(new RagRetrievalException("SEARCH_UNAVAILABLE", "outage"));
+        var service = new LegalRetrievalService(embedding(List.of(.1, .2), 2), candidates);
+
+        assertThat(service.retrieve(request(), budget).diagnosticCode()).isEqualTo("SEARCH_UNAVAILABLE");
+        verify(candidates).search(anyList(), any(), same(budget));
+        verifyNoMoreInteractions(candidates);
+    }
+
+    @Test
+    void legacyLambdaAlsoChecksBudgetBeforeSearch() {
+        RetrievalCandidateGateway gateway = (vector, spec) -> {
+            throw new AssertionError("legacy search must not run");
+        };
+        assertThatThrownBy(() -> gateway.search(List.of(.1, .2),
+                new RetrievalCandidateGateway.SearchSpec(20, null, .55), RequestBudget.start(Duration.ofNanos(1))))
+                .isInstanceOfSatisfying(RagRetrievalException.class,
+                        ex -> assertThat(ex.getDiagnosticCode()).isEqualTo("SEARCH_TIMEOUT"));
+    }
 
     @Test
     void filtersDeduplicatesSortsAndTruncates() {
