@@ -102,7 +102,30 @@ blockquote {
   flex-wrap: wrap;
   gap: 10px;
 }
-.qa-history-sessions .el-button { border-radius: 20px; }
+.qa-history-sessions .el-button {
+  max-width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: 8px 14px;
+  border-radius: 20px;
+}
+.qa-history-sessions .el-button > span {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  text-align: left;
+  line-height: 1.45;
+  gap: 4px 10px;
+}
+.qa-history-sessions .qa-badge { justify-self: end; font-size: 12px; padding: 2px 8px; gap: 5px; }
+.qa-session-summary {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .qa-history-empty-actions { justify-content: center; margin-top: 18px; }
 .qa-history-state .el-empty { --el-empty-image-width: 108px; padding: 32px 0; }
 .qa-history-state .el-empty__description p { font-size: 17px; color: var(--ink); font-weight: 600; }

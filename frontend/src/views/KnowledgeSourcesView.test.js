@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ElementPlus from 'element-plus'
 import KnowledgeSourcesView from './KnowledgeSourcesView.vue'
 import * as knowledgeSources from '../api/knowledgeSources'
+import catalog from '../../../backend/src/main/resources/local-knowledge-manifest.json'
 
 const documentRow = {
   id: 11,
@@ -58,10 +61,14 @@ describe('KnowledgeSourcesView', () => {
     const wrapper = mount(KnowledgeSourcesView, { global: { plugins: [ElementPlus] } })
     const entries = wrapper.findAll('.law-catalog button')
     expect(entries).toHaveLength(8)
-    for (const entry of entries) {
+    for (const [index, entry] of entries.entries()) {
+      const law = catalog[index]
+      const articles = JSON.parse(readFileSync(join(process.cwd(), '../request/data', law.file), 'utf8'))
       await entry.trigger('click')
       await vi.waitFor(() => expect(wrapper.findAll('.law-article')).toHaveLength(10))
-      expect(wrapper.get('.law-page h3').text()).toContain(entry.text())
+      expect(wrapper.get('.law-page h3').text()).toBe(law.title)
+      expect(wrapper.get('.reader-search [role="status"]').text()).toBe(`共 ${articles.length} 条`)
+      expect(wrapper.get('.law-article blockquote').text()).toBe(articles[0].content)
       expect(wrapper.get('.law-article h4').text()).toBe('第一条')
     }
     await entries.find(button => button.text() === '工伤保险条例').trigger('click')

@@ -11,7 +11,37 @@ const props = defineProps({
 const answer = computed(() => props.result.answer)
 const selected = ref(null)
 const sourceId = useId()
-const citations = computed(() => props.result.citations || [])
+
+function citationKey(item) {
+  if (item.chunkRefId != null && item.chunkRefId !== '') return `chunk:${item.chunkRefId}`
+  // 历史记录不含片段 ID，同一法条可能在多条结论中被分别引用。
+  const source = item.sourceTitle || item.sourceLabel || item.sourceUrl
+  return JSON.stringify([source, item.articleNo || item.section || item.quote || item.citationNo])
+}
+
+const citations = computed(() => {
+  if (!Array.isArray(props.result.citations)) return []
+  const ordered = props.result.citations.map(item => ({
+    citationNo: item.citationNo ?? item.citation_no,
+    chunkRefId: item.chunkRefId ?? item.chunk_ref_id,
+    documentVersionId: item.documentVersionId ?? item.document_version_id,
+    sourceTitle: item.sourceTitle ?? item.source_title,
+    sourceLabel: item.sourceLabel ?? item.source_label,
+    articleNo: item.articleNo ?? item.article_no,
+    section: item.section,
+    quote: item.quote,
+    sourceUrl: item.sourceUrl ?? item.source_url,
+    relevanceScore: item.relevanceScore ?? item.relevance_score
+  })).sort((a, b) => (a.citationNo ?? Infinity) - (b.citationNo ?? Infinity))
+
+  const seen = new Set()
+  return ordered.filter(item => {
+    const key = citationKey(item)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+})
 const current = computed(() => citations.value[selected.value])
 const sourceUrl = computed(() => {
   try {
@@ -26,12 +56,17 @@ const sections = computed(() => [
   { title: '风险提示', icon: Warning, list: 'ul', items: answer.value?.cautions, risk: true }
 ].filter(section => section.items?.length))
 
+function formatRelevance(value) {
+  const score = typeof value === 'string' && value.trim() ? Number(value) : value
+  return Number.isFinite(score) ? score.toFixed(4) : null
+}
+
 // 仅允许展示公开的引用字段，历史接口会省略版本和片段标识。
 const traceRows = computed(() => citations.value.map(citation => [
   ['引用', citation.citationNo],
   ['文档版本 ID', citation.documentVersionId],
   ['片段 ID', citation.chunkRefId],
-  ['相关度', citation.relevanceScore]
+  ['相关度', formatRelevance(citation.relevanceScore)]
 ].filter(([, value]) => value != null && value !== '')).filter(row => row.some(([label]) => label !== '引用')))
 </script>
 
@@ -97,7 +132,7 @@ const traceRows = computed(() => citations.value.map(citation => [
 
     <p v-if="answer?.disclaimer && ['COMPLETED', 'INSUFFICIENT', 'REFUSED'].includes(result.status)"
        class="qa-disclaimer">{{ answer.disclaimer }}</p>
-    <details v-if="result.status === 'COMPLETED'" class="trace" translate="no">
+    <details v-if="['COMPLETED', 'INSUFFICIENT'].includes(result.status)" class="trace" translate="no">
       <summary>查看检索与溯源详情 <ArrowDown aria-hidden="true" /></summary>
       <div class="trace-tags">
         <code>{{ result.status }}</code>
