@@ -14,6 +14,7 @@ import com.laborlaw.ragkbdemo.ingestion.LegacyChunkDraft;
 import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionDisposition;
 import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionJobView;
 import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionPreparation;
+import com.laborlaw.ragkbdemo.local.LocalKnowledgeManifest;
 import com.laborlaw.ragkbdemo.mapper.KbChunkRefMapper;
 import com.laborlaw.ragkbdemo.mapper.KbDocumentVersionMapper;
 import com.laborlaw.ragkbdemo.mapper.KbIngestionJobMapper;
@@ -36,6 +37,7 @@ import org.springframework.transaction.support.DefaultTransactionStatus;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
@@ -148,6 +150,120 @@ class LegacyIngestionPersistenceServiceTest {
         assertThat(first.getStatus()).isEqualTo("ACTIVE");
         assertThat(first.getTokenCount()).isZero();
         assertThat(first.getEsIndexName()).isEqualTo("formal-law-v1");
+    }
+
+    @Test
+    void preparationWithMetadataWritesDatesAndVersionLabel() {
+        LegalDocument source = eligibleSource(7L, "\u7b2c\u4e00\u6761\u6b63\u6587");
+        String contentHash = sha256(source.getRawText());
+        LocalKnowledgeManifest.VersionMetadata metadata =
+                new LocalKnowledgeManifest.VersionMetadata(
+                        "2010-rev",
+                        LocalDate.of(2010, 12, 20),
+                        LocalDate.of(2011, 1, 1),
+                        null);
+        when(legalDocumentMapper.selectOne(any())).thenReturn(source);
+        when(linkMapper.selectOne(any())).thenReturn(null);
+        assignCreatedIds();
+
+        service.prepare(7L, contentHash, drafts(), metadata);
+
+        ArgumentCaptor<KbDocumentVersion> versionCaptor =
+                ArgumentCaptor.forClass(KbDocumentVersion.class);
+        verify(versionMapper).insert(versionCaptor.capture());
+        KbDocumentVersion version = versionCaptor.getValue();
+        assertThat(version.getVersionNo()).isEqualTo("2010-rev");
+        assertThat(version.getPublishedDate())
+                .isEqualTo(LocalDate.of(2010, 12, 20));
+        assertThat(version.getEffectiveDate())
+                .isEqualTo(LocalDate.of(2011, 1, 1));
+        assertThat(version.getExpiryDate()).isNull();
+    }
+
+    @Test
+    void versionLabelCollisionDisambiguatesWithHashSuffix() {
+        LegalDocument source = eligibleSource(7L, "\u65b0\u5185\u5bb9");
+        String contentHash = sha256(source.getRawText());
+        LocalKnowledgeManifest.VersionMetadata metadata =
+                new LocalKnowledgeManifest.VersionMetadata(
+                        "2010-rev",
+                        LocalDate.of(2010, 12, 20),
+                        LocalDate.of(2011, 1, 1),
+                        null);
+        when(legalDocumentMapper.selectOne(any())).thenReturn(source);
+        when(linkMapper.selectOne(any())).thenReturn(link(7L, 21L));
+        when(documentMapper.selectById(21L)).thenReturn(formalDocument(21L, 20L));
+        when(versionMapper.selectOne(any())).thenReturn(null, version(20L, 21L, sha256("other")));
+        when(versionMapper.selectList(any())).thenReturn(List.of());
+        doAnswer(invocation -> {
+            ((KbDocumentVersion) invocation.getArgument(0)).setId(22L);
+            return 1;
+        }).when(versionMapper).insert(any(KbDocumentVersion.class));
+        doAnswer(invocation -> {
+            ((KbIngestionJob) invocation.getArgument(0)).setId(33L);
+            return 1;
+        }).when(jobMapper).insert(any(KbIngestionJob.class));
+        AtomicLong chunkIds = new AtomicLong(10L);
+        doAnswer(invocation -> {
+            ((KbChunkRef) invocation.getArgument(0)).setId(chunkIds.incrementAndGet());
+            return 1;
+        }).when(chunkMapper).insert(any(KbChunkRef.class));
+
+        service.prepare(7L, contentHash, drafts(), metadata);
+
+        ArgumentCaptor<KbDocumentVersion> versionCaptor =
+                ArgumentCaptor.forClass(KbDocumentVersion.class);
+        verify(versionMapper).insert(versionCaptor.capture());
+        assertThat(versionCaptor.getValue().getVersionNo())
+                .isEqualTo("2010-rev-" + contentHash.substring(0, 8));
+    }
+
+    @Test
+    void unchangedSucceededPreparationBackfillsVersionDatesWhileReturningExisting() {
+        ExistingRows rows = stubExisting("SUCCEEDED");
+        KbDocumentVersion existingVersion = version(22L, 21L, rows.contentHash());
+        when(versionMapper.selectOne(any())).thenReturn(existingVersion);
+        LocalKnowledgeManifest.VersionMetadata metadata =
+                new LocalKnowledgeManifest.VersionMetadata(
+                        "2010-rev",
+                        LocalDate.of(2010, 12, 20),
+                        LocalDate.of(2011, 1, 1),
+                        null);
+
+        LegacyIngestionPreparation existing = service.prepare(
+                7L, rows.contentHash(), drafts(), metadata);
+
+        assertThat(existing.disposition())
+                .isEqualTo(LegacyIngestionDisposition.RETURN_EXISTING);
+        assertThat(existingVersion.getPublishedDate())
+                .isEqualTo(LocalDate.of(2010, 12, 20));
+        assertThat(existingVersion.getEffectiveDate())
+                .isEqualTo(LocalDate.of(2011, 1, 1));
+        verify(versionMapper).updateById(existingVersion);
+        verify(jobMapper, never()).updateById(any(KbIngestionJob.class));
+    }
+
+    @Test
+    void finalizationExpiresPreviousEffectiveVersionAndSetsExpiryDate() {
+        KbIngestionJob job = job(33L, 22L, "RUNNING");
+        KbDocumentVersion newVersion = version(22L, 21L, sha256("\u65b0\u6b63\u6587"));
+        newVersion.setEffectiveDate(LocalDate.of(2011, 1, 1));
+        KbDocumentVersion oldVersion = version(20L, 21L, sha256("\u65e7\u6b63\u6587"));
+        oldVersion.setValidityStatus("EFFECTIVE");
+        oldVersion.setEffectiveDate(LocalDate.of(2004, 1, 1));
+        KnowledgeDocument document = formalDocument(21L, 20L);
+        when(jobMapper.selectById(33L)).thenReturn(job);
+        when(versionMapper.selectById(22L)).thenReturn(newVersion);
+        when(versionMapper.selectById(20L)).thenReturn(oldVersion);
+        when(documentMapper.selectById(21L)).thenReturn(document);
+        when(linkMapper.selectOne(any())).thenReturn(link(7L, 21L));
+        when(jobMapper.update(any(KbIngestionJob.class), any())).thenReturn(1);
+
+        service.finalizeSuccess(33L);
+
+        assertThat(oldVersion.getValidityStatus()).isEqualTo("EXPIRED");
+        assertThat(oldVersion.getExpiryDate()).isEqualTo(LocalDate.of(2010, 12, 31));
+        verify(versionMapper).updateById(oldVersion);
     }
 
     @Test

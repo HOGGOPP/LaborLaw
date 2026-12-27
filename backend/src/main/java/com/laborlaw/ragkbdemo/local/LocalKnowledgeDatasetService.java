@@ -88,8 +88,11 @@ public class LocalKnowledgeDatasetService {
             Path dataset = resolveDataset(dataRoot, entry);
             String joinedText = readJoinedText(dataset);
             LegalDocument source = upsertSource(entry, joinedText);
-            LegacyIngestionJobView job =
-                    ingestionService.importLegacy(source.getId());
+            LocalKnowledgeManifest.VersionMetadata metadata =
+                    entry.versionMetadata();
+            LegacyIngestionJobView job = metadata.isEmpty()
+                    ? ingestionService.importLegacy(source.getId())
+                    : ingestionService.importLegacy(source.getId(), metadata);
             return toResult(entry, job);
         } catch (LegacyKnowledgeIngestionException exception) {
             LOGGER.warn(

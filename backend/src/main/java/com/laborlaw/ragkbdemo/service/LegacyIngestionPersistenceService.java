@@ -17,6 +17,7 @@ import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionDisposition;
 import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionJobView;
 import com.laborlaw.ragkbdemo.ingestion.LegacyIngestionPreparation;
 import com.laborlaw.ragkbdemo.ingestion.PreparedChunkRef;
+import com.laborlaw.ragkbdemo.local.LocalKnowledgeManifest;
 import com.laborlaw.ragkbdemo.mapper.KbChunkRefMapper;
 import com.laborlaw.ragkbdemo.mapper.KbDocumentVersionMapper;
 import com.laborlaw.ragkbdemo.mapper.KbIngestionJobMapper;
@@ -84,6 +85,29 @@ public class LegacyIngestionPersistenceService {
             String expectedContentHash,
             List<LegacyChunkDraft> chunks
     ) {
+        return prepareInternal(
+                legacyDocumentId, expectedContentHash, chunks, null);
+    }
+
+    @Transactional(
+            rollbackFor = Exception.class,
+            isolation = Isolation.READ_COMMITTED)
+    public LegacyIngestionPreparation prepare(
+            long legacyDocumentId,
+            String expectedContentHash,
+            List<LegacyChunkDraft> chunks,
+            LocalKnowledgeManifest.VersionMetadata metadata
+    ) {
+        return prepareInternal(
+                legacyDocumentId, expectedContentHash, chunks, metadata);
+    }
+
+    private LegacyIngestionPreparation prepareInternal(
+            long legacyDocumentId,
+            String expectedContentHash,
+            List<LegacyChunkDraft> chunks,
+            LocalKnowledgeManifest.VersionMetadata metadata
+    ) {
         LegalDocument source = loadAndVerifySourceForUpdate(
                 legacyDocumentId, expectedContentHash);
         List<LegacyChunkDraft> drafts = List.copyOf(chunks);
@@ -106,7 +130,7 @@ public class LegacyIngestionPersistenceService {
                     loadPreviousEsDocumentIds(document, runningVersion));
         }
         KbDocumentVersion version = findOrCreateVersion(
-                document, source, expectedContentHash);
+                document, source, expectedContentHash, metadata);
         String idempotencyKey = idempotencyKey(
                 legacyDocumentId, expectedContentHash);
         KbIngestionJob job = findJob(idempotencyKey);
@@ -276,8 +300,36 @@ public class LegacyIngestionPersistenceService {
                     new LambdaUpdateWrapper<KbChunkRef>()
                             .eq(KbChunkRef::getDocumentVersionId, oldVersionId)
                             .eq(KbChunkRef::getStatus, "ACTIVE"));
+            supersedePreviousVersionMetadata(oldVersionId, version);
         }
         return toView(job, version, document);
+    }
+
+    private void supersedePreviousVersionMetadata(
+            long oldVersionId,
+            KbDocumentVersion newVersion
+    ) {
+        KbDocumentVersion oldVersion = versionMapper.selectById(oldVersionId);
+        if (oldVersion == null) {
+            return;
+        }
+        boolean changed = false;
+        if ("EFFECTIVE".equals(oldVersion.getValidityStatus())) {
+            oldVersion.setValidityStatus("EXPIRED");
+            changed = true;
+        }
+        if (oldVersion.getExpiryDate() == null
+                && newVersion.getEffectiveDate() != null
+                && oldVersion.getEffectiveDate() != null
+                && newVersion.getEffectiveDate().isAfter(
+                        oldVersion.getEffectiveDate())) {
+            oldVersion.setExpiryDate(
+                    newVersion.getEffectiveDate().minusDays(1));
+            changed = true;
+        }
+        if (changed) {
+            versionMapper.updateById(oldVersion);
+        }
     }
 
     @Transactional(
@@ -364,23 +416,90 @@ public class LegacyIngestionPersistenceService {
     private KbDocumentVersion findOrCreateVersion(
             KnowledgeDocument document,
             LegalDocument source,
-            String contentHash
+            String contentHash,
+            LocalKnowledgeManifest.VersionMetadata metadata
     ) {
         KbDocumentVersion version =
                 findVersion(document.getId(), contentHash);
         if (version != null) {
+            backfillVersionMetadata(version, metadata);
             return version;
         }
         version = new KbDocumentVersion();
         version.setDocumentId(document.getId());
-        version.setVersionNo("legacy-" + contentHash.substring(0, 12));
+        version.setVersionNo(resolveVersionNo(
+                document.getId(), contentHash, metadata));
         version.setSourceUrl(normalizeToNull(source.getSourceUrl()));
+        if (metadata != null) {
+            version.setPublishedDate(metadata.publishedDate());
+            version.setEffectiveDate(metadata.effectiveFrom());
+            version.setExpiryDate(metadata.effectiveTo());
+        }
         version.setValidityStatus("PENDING");
         version.setReviewStatus("PENDING");
         version.setContentSha256(contentHash);
         version.setLanguageCode("zh-CN");
         versionMapper.insert(version);
         return version;
+    }
+
+    private void backfillVersionMetadata(
+            KbDocumentVersion version,
+            LocalKnowledgeManifest.VersionMetadata metadata
+    ) {
+        if (metadata == null || metadata.isEmpty()) {
+            return;
+        }
+        boolean changed = false;
+        if (metadata.publishedDate() != null
+                && !Objects.equals(
+                        version.getPublishedDate(), metadata.publishedDate())) {
+            version.setPublishedDate(metadata.publishedDate());
+            changed = true;
+        }
+        if (metadata.effectiveFrom() != null
+                && !Objects.equals(
+                        version.getEffectiveDate(), metadata.effectiveFrom())) {
+            version.setEffectiveDate(metadata.effectiveFrom());
+            changed = true;
+        }
+        if (metadata.effectiveTo() != null
+                && !Objects.equals(
+                        version.getExpiryDate(), metadata.effectiveTo())) {
+            version.setExpiryDate(metadata.effectiveTo());
+            changed = true;
+        }
+        if (changed) {
+            versionMapper.updateById(version);
+        }
+    }
+
+    private String resolveVersionNo(
+            long documentId,
+            String contentHash,
+            LocalKnowledgeManifest.VersionMetadata metadata
+    ) {
+        String label = metadata == null
+                ? "" : normalize(metadata.versionLabel());
+        if (label.isEmpty()) {
+            return "legacy-" + contentHash.substring(0, 12);
+        }
+        String candidate = truncate(label, 32);
+        KbDocumentVersion existing = versionMapper.selectOne(
+                new LambdaQueryWrapper<KbDocumentVersion>()
+                        .eq(KbDocumentVersion::getDocumentId, documentId)
+                        .eq(KbDocumentVersion::getVersionNo, candidate)
+                        .last("LIMIT 1"));
+        if (existing == null) {
+            return candidate;
+        }
+        String suffix = "-" + contentHash.substring(0, 8);
+        return truncate(label, 32 - suffix.length()) + suffix;
+    }
+
+    private String truncate(String value, int maxLength) {
+        return value.length() <= maxLength
+                ? value : value.substring(0, maxLength);
     }
 
     private KbDocumentVersion findVersion(

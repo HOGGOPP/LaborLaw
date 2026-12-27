@@ -1,5 +1,6 @@
 package com.laborlaw.ragkbdemo.service;
 
+import com.laborlaw.ragkbdemo.entity.KbDocumentVersion;
 import com.laborlaw.ragkbdemo.entity.KbIngestionJob;
 import com.laborlaw.ragkbdemo.entity.LegalDocument;
 import com.laborlaw.ragkbdemo.exception.ApiOperationException;
@@ -12,6 +13,7 @@ import com.laborlaw.ragkbdemo.ingestion.PreparedChunkRef;
 import com.laborlaw.ragkbdemo.ingestion.index.KnowledgeIndexDocument;
 import com.laborlaw.ragkbdemo.ingestion.index.KnowledgeIndexException;
 import com.laborlaw.ragkbdemo.ingestion.index.KnowledgeIndexGateway;
+import com.laborlaw.ragkbdemo.local.LocalKnowledgeManifest;
 import com.laborlaw.ragkbdemo.mapper.LegalDocumentMapper;
 import com.laborlaw.ragkbdemo.rag.retrieval.EmbeddingGateway;
 import com.laborlaw.ragkbdemo.rag.retrieval.RagRetrievalException;
@@ -21,6 +23,7 @@ import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -68,6 +71,13 @@ public class LegacyKnowledgeIngestionService {
     }
 
     public LegacyIngestionJobView importLegacy(long legacyDocumentId) {
+        return importLegacy(legacyDocumentId, null);
+    }
+
+    public LegacyIngestionJobView importLegacy(
+            long legacyDocumentId,
+            LocalKnowledgeManifest.VersionMetadata metadata
+    ) {
         LegalDocument source = legalDocumentMapper.selectById(
                 legacyDocumentId);
         validateSource(source);
@@ -90,8 +100,11 @@ public class LegacyKnowledgeIngestionService {
         String contentHash = sha256(source.getRawText());
         LegacyIngestionPreparation preparation;
         try {
-            preparation = persistenceService.prepare(
-                    legacyDocumentId, contentHash, drafts);
+            preparation = (metadata == null || metadata.isEmpty())
+                    ? persistenceService.prepare(
+                            legacyDocumentId, contentHash, drafts)
+                    : persistenceService.prepare(
+                            legacyDocumentId, contentHash, drafts, metadata);
         } catch (DuplicateKeyException race) {
             preparation = persistenceService.reloadExisting(
                     legacyDocumentId, contentHash);
@@ -226,6 +239,11 @@ public class LegacyKnowledgeIngestionService {
         String sourceLabel = StringUtils.hasText(groupCode)
                 ? groupCode.trim() : "legacy-import";
         Integer authority = preparation.document().getAuthorityLevel();
+        KbDocumentVersion version = preparation.version();
+        LocalDate effectiveFrom = version == null
+                ? null : version.getEffectiveDate();
+        LocalDate effectiveTo = version == null
+                ? null : version.getExpiryDate();
         return new KnowledgeIndexDocument(
                 chunk.esDocumentId(),
                 chunk.chunkRefId(),
@@ -241,8 +259,8 @@ public class LegacyKnowledgeIngestionService {
                 chunk.draft().content(),
                 vector,
                 authority == null ? 9 : authority,
-                null,
-                null);
+                effectiveFrom,
+                effectiveTo);
     }
 
     private Failure mapFailure(
