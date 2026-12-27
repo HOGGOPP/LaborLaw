@@ -1,0 +1,26 @@
+﻿{
+    "runId":  "m2e-ablation-20261227",
+    "version":  "v2",
+    "groups":  [
+                   "G0",
+                   "G1",
+                   "G2",
+                   "G3"
+               ],
+    "knowledgeIndex":  "legal_knowledge_index_v2",
+    "chatModel":  "glm-4.7",
+    "asOfDate":  "2026-12-26",
+    "baseUrl":  "http://127.0.0.1:18081",
+    "supportsAgentTrace":  true,
+    "bm25LongQueryThreshold":  80,
+    "bm25LongQueryMinMatchPercent":  30,
+    "caseIds":  "",
+    "includeNonE2e":  false,
+    "dryRun":  false,
+    "gitCommit":  "207bf58fafb0eb8f7a785d094ec40cc41c39bce4",
+    "v1DatasetSha256":  "51eb328bfad59c60a21d39c1ee961be8bd48d9fe8c4653cd6edc27ba76de2650",
+    "v2DatasetSha256":  "efc06431770e548ea36c7de8e3adcf6ffb27fa72699573f9928df202c65eaf13",
+    "agentDatasetSha256":  "e5c149a3b15c6abd2e76466416c9704b6a4104c44cc72fe1ebb5bfb0022dfaee",
+    "jarSha256":  "06e1290a48fbff074b8d7af946673ee0f7f2cebe9b0e009399645b74e1bc2766",
+    "startedUtc":  "2026-12-27T06:37:55.6496126Z"
+}

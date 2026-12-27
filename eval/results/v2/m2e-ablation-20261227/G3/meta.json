@@ -1,0 +1,21 @@
+{
+  "group": "G3",
+  "groupLabel": "+Tool Use",
+  "v2Dataset": "efc06431770e548ea36c7de8e3adcf6ffb27fa72699573f9928df202c65eaf13",
+  "agentDataset": "e5c149a3b15c6abd2e76466416c9704b6a4104c44cc72fe1ebb5bfb0022dfaee",
+  "index": "legal_knowledge_index_v2",
+  "model": "glm-4.7",
+  "asOfDate": "2026-12-26",
+  "corpus": "15a6d70b84538a4b160a9243eba7ff33893e784e0cf8484128bf3847f76a643b",
+  "switches": {
+    "RAG_AGENT_ENABLED": true,
+    "RAG_AGENT_TOOLS_ENABLED": true,
+    "RAG_AGENT_BM25_LONG_QUERY_ENABLED": true,
+    "RAG_AGENT_BM25_LONG_QUERY_THRESHOLD": "80",
+    "RAG_AGENT_BM25_LONG_QUERY_MIN_MATCH_PERCENT": "30",
+    "RAG_AI_KNOWLEDGE_INDEX": "legal_knowledge_index_v2"
+  },
+  "supportsAgentTrace": true,
+  "caseCount": 33,
+  "startedUtc": "2026-12-27T06:57:48.674887+00:00"
+}

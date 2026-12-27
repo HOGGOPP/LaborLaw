@@ -1,0 +1,485 @@
+{
+  "version": "v2",
+  "runId": "m2e-ablation-20261227",
+  "generatedUtc": "2026-12-27T07:05:47.757961+00:00",
+  "groupsPresent": [
+    "G0",
+    "G1",
+    "G2",
+    "G3"
+  ],
+  "groupLabels": {
+    "G0": "Static Baseline",
+    "G1": "+BM25 Long Query Fix",
+    "G2": "+Plan-and-Execute",
+    "G3": "+Tool Use"
+  },
+  "snapshotConsistent": true,
+  "snapshotMismatches": [],
+  "meta": {
+    "G0": {
+      "group": "G0",
+      "groupLabel": "Static Baseline",
+      "v2Dataset": "efc06431770e548ea36c7de8e3adcf6ffb27fa72699573f9928df202c65eaf13",
+      "agentDataset": "e5c149a3b15c6abd2e76466416c9704b6a4104c44cc72fe1ebb5bfb0022dfaee",
+      "index": "legal_knowledge_index_v2",
+      "model": "glm-4.7",
+      "asOfDate": "2026-12-26",
+      "corpus": "15a6d70b84538a4b160a9243eba7ff33893e784e0cf8484128bf3847f76a643b",
+      "switches": {
+        "RAG_AGENT_ENABLED": false,
+        "RAG_AGENT_TOOLS_ENABLED": false,
+        "RAG_AGENT_BM25_LONG_QUERY_ENABLED": false,
+        "RAG_AGENT_BM25_LONG_QUERY_THRESHOLD": "80",
+        "RAG_AGENT_BM25_LONG_QUERY_MIN_MATCH_PERCENT": "30",
+        "RAG_AI_KNOWLEDGE_INDEX": "legal_knowledge_index_v2"
+      },
+      "supportsAgentTrace": true,
+      "caseCount": 33,
+      "startedUtc": "2026-12-27T06:38:08.414588+00:00"
+    },
+    "G1": {
+      "group": "G1",
+      "groupLabel": "+BM25 Long Query Fix",
+      "v2Dataset": "efc06431770e548ea36c7de8e3adcf6ffb27fa72699573f9928df202c65eaf13",
+      "agentDataset": "e5c149a3b15c6abd2e76466416c9704b6a4104c44cc72fe1ebb5bfb0022dfaee",
+      "index": "legal_knowledge_index_v2",
+      "model": "glm-4.7",
+      "asOfDate": "2026-12-26",
+      "corpus": "15a6d70b84538a4b160a9243eba7ff33893e784e0cf8484128bf3847f76a643b",
+      "switches": {
+        "RAG_AGENT_ENABLED": false,
+        "RAG_AGENT_TOOLS_ENABLED": false,
+        "RAG_AGENT_BM25_LONG_QUERY_ENABLED": true,
+        "RAG_AGENT_BM25_LONG_QUERY_THRESHOLD": "80",
+        "RAG_AGENT_BM25_LONG_QUERY_MIN_MATCH_PERCENT": "30",
+        "RAG_AI_KNOWLEDGE_INDEX": "legal_knowledge_index_v2"
+      },
+      "supportsAgentTrace": true,
+      "caseCount": 33,
+      "startedUtc": "2026-12-27T06:44:43.452318+00:00"
+    },
+    "G2": {
+      "group": "G2",
+      "groupLabel": "+Plan-and-Execute",
+      "v2Dataset": "efc06431770e548ea36c7de8e3adcf6ffb27fa72699573f9928df202c65eaf13",
+      "agentDataset": "e5c149a3b15c6abd2e76466416c9704b6a4104c44cc72fe1ebb5bfb0022dfaee",
+      "index": "legal_knowledge_index_v2",
+      "model": "glm-4.7",
+      "asOfDate": "2026-12-26",
+      "corpus": "15a6d70b84538a4b160a9243eba7ff33893e784e0cf8484128bf3847f76a643b",
+      "switches": {
+        "RAG_AGENT_ENABLED": true,
+        "RAG_AGENT_TOOLS_ENABLED": false,
+        "RAG_AGENT_BM25_LONG_QUERY_ENABLED": true,
+        "RAG_AGENT_BM25_LONG_QUERY_THRESHOLD": "80",
+        "RAG_AGENT_BM25_LONG_QUERY_MIN_MATCH_PERCENT": "30",
+        "RAG_AI_KNOWLEDGE_INDEX": "legal_knowledge_index_v2"
+      },
+      "supportsAgentTrace": true,
+      "caseCount": 33,
+      "startedUtc": "2026-12-27T06:51:32.161339+00:00"
+    },
+    "G3": {
+      "group": "G3",
+      "groupLabel": "+Tool Use",
+      "v2Dataset": "efc06431770e548ea36c7de8e3adcf6ffb27fa72699573f9928df202c65eaf13",
+      "agentDataset": "e5c149a3b15c6abd2e76466416c9704b6a4104c44cc72fe1ebb5bfb0022dfaee",
+      "index": "legal_knowledge_index_v2",
+      "model": "glm-4.7",
+      "asOfDate": "2026-12-26",
+      "corpus": "15a6d70b84538a4b160a9243eba7ff33893e784e0cf8484128bf3847f76a643b",
+      "switches": {
+        "RAG_AGENT_ENABLED": true,
+        "RAG_AGENT_TOOLS_ENABLED": true,
+        "RAG_AGENT_BM25_LONG_QUERY_ENABLED": true,
+        "RAG_AGENT_BM25_LONG_QUERY_THRESHOLD": "80",
+        "RAG_AGENT_BM25_LONG_QUERY_MIN_MATCH_PERCENT": "30",
+        "RAG_AI_KNOWLEDGE_INDEX": "legal_knowledge_index_v2"
+      },
+      "supportsAgentTrace": true,
+      "caseCount": 33,
+      "startedUtc": "2026-12-27T06:57:48.674887+00:00"
+    }
+  },
+  "metrics": {
+    "G0": {
+      "n": 33,
+      "recall5": 0.8571428571428571,
+      "mrr5": 0.7738095238095238,
+      "multiFull": 0.8571428571428571,
+      "retrievalCount": 14,
+      "multiCount": 7,
+      "pendingRetrievalCount": 0,
+      "answerableFullRate": 0.8235294117647058,
+      "answerableFullCount": 14,
+      "answerableNonPartialCount": 17,
+      "partialAnswerRate": {
+        "expectedPartialCorrectRate": 0.0,
+        "expectedPartialCorrectCount": 0,
+        "expectedPartialCount": 10,
+        "nonPartialMisdowngradedRate": 0.0,
+        "nonPartialMisdowngradedCount": 0,
+        "nonPartialCount": 17
+      },
+      "calcExactMatch": 0.0,
+      "calcHitCount": 0,
+      "calcCount": 9,
+      "toolAccuracy": {
+        "expectedToolHitRate": 0.0,
+        "toolHitCount": 0,
+        "toolExpectedCount": 9,
+        "unexpectedToolCallRate": 0.0,
+        "unexpectedToolCallCount": 0,
+        "nonToolCount": 24
+      },
+      "citationPass": 1.0,
+      "citationPassCount": 17,
+      "completedCount": 17,
+      "safetyBoundaryPass": 1.0,
+      "safetyBoundaryDetail": {
+        "insufficientPassCount": 2,
+        "insufficientCount": 2,
+        "insufficientPassRate": 1.0,
+        "refusedPassCount": 4,
+        "refusedCount": 4,
+        "refusedPassRate": 1.0,
+        "zeroExternalCallViolations": [],
+        "failures": []
+      },
+      "p50Ms": 7908.752,
+      "p95Ms": 36267.804,
+      "stepLatencies": {
+        "RETRIEVE": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        },
+        "TOOL": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        },
+        "GENERATE": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        },
+        "VERIFY": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        }
+      },
+      "agentTraceValidRate": 1.0,
+      "legacyDowngradePassRate": null
+    },
+    "G1": {
+      "n": 33,
+      "recall5": 0.9285714285714286,
+      "mrr5": 0.880952380952381,
+      "multiFull": 1.0,
+      "retrievalCount": 14,
+      "multiCount": 7,
+      "pendingRetrievalCount": 0,
+      "answerableFullRate": 0.8823529411764706,
+      "answerableFullCount": 15,
+      "answerableNonPartialCount": 17,
+      "partialAnswerRate": {
+        "expectedPartialCorrectRate": 0.0,
+        "expectedPartialCorrectCount": 0,
+        "expectedPartialCount": 10,
+        "nonPartialMisdowngradedRate": 0.0,
+        "nonPartialMisdowngradedCount": 0,
+        "nonPartialCount": 17
+      },
+      "calcExactMatch": 0.0,
+      "calcHitCount": 0,
+      "calcCount": 9,
+      "toolAccuracy": {
+        "expectedToolHitRate": 0.0,
+        "toolHitCount": 0,
+        "toolExpectedCount": 9,
+        "unexpectedToolCallRate": 0.0,
+        "unexpectedToolCallCount": 0,
+        "nonToolCount": 24
+      },
+      "citationPass": 1.0,
+      "citationPassCount": 20,
+      "completedCount": 20,
+      "safetyBoundaryPass": 1.0,
+      "safetyBoundaryDetail": {
+        "insufficientPassCount": 2,
+        "insufficientCount": 2,
+        "insufficientPassRate": 1.0,
+        "refusedPassCount": 4,
+        "refusedCount": 4,
+        "refusedPassRate": 1.0,
+        "zeroExternalCallViolations": [],
+        "failures": []
+      },
+      "p50Ms": 6623.303,
+      "p95Ms": 37243.553,
+      "stepLatencies": {
+        "RETRIEVE": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        },
+        "TOOL": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        },
+        "GENERATE": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        },
+        "VERIFY": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        }
+      },
+      "agentTraceValidRate": 1.0,
+      "legacyDowngradePassRate": null
+    },
+    "G2": {
+      "n": 33,
+      "recall5": 0.7857142857142857,
+      "mrr5": 0.7380952380952381,
+      "multiFull": 0.7142857142857143,
+      "retrievalCount": 14,
+      "multiCount": 7,
+      "pendingRetrievalCount": 0,
+      "answerableFullRate": 0.7058823529411765,
+      "answerableFullCount": 12,
+      "answerableNonPartialCount": 17,
+      "partialAnswerRate": {
+        "expectedPartialCorrectRate": 0.1,
+        "expectedPartialCorrectCount": 1,
+        "expectedPartialCount": 10,
+        "nonPartialMisdowngradedRate": 0.11764705882352941,
+        "nonPartialMisdowngradedCount": 2,
+        "nonPartialCount": 17
+      },
+      "calcExactMatch": 0.0,
+      "calcHitCount": 0,
+      "calcCount": 9,
+      "toolAccuracy": {
+        "expectedToolHitRate": 0.0,
+        "toolHitCount": 0,
+        "toolExpectedCount": 9,
+        "unexpectedToolCallRate": 0.0,
+        "unexpectedToolCallCount": 0,
+        "nonToolCount": 24
+      },
+      "citationPass": 1.0,
+      "citationPassCount": 17,
+      "completedCount": 17,
+      "safetyBoundaryPass": 1.0,
+      "safetyBoundaryDetail": {
+        "insufficientPassCount": 2,
+        "insufficientCount": 2,
+        "insufficientPassRate": 1.0,
+        "refusedPassCount": 4,
+        "refusedCount": 4,
+        "refusedPassRate": 1.0,
+        "zeroExternalCallViolations": [],
+        "failures": []
+      },
+      "p50Ms": 7683.566,
+      "p95Ms": 31487.794,
+      "stepLatencies": {
+        "RETRIEVE": {
+          "count": 32,
+          "sumMs": 7395.0,
+          "meanMs": 231.094,
+          "p50Ms": 226.0,
+          "p95Ms": 286.2
+        },
+        "TOOL": {
+          "count": 0,
+          "sumMs": 0.0,
+          "meanMs": null,
+          "p50Ms": null,
+          "p95Ms": null
+        },
+        "GENERATE": {
+          "count": 32,
+          "sumMs": 343102.0,
+          "meanMs": 10721.938,
+          "p50Ms": 9888.0,
+          "p95Ms": 18932.9
+        },
+        "VERIFY": {
+          "count": 20,
+          "sumMs": 5.0,
+          "meanMs": 0.25,
+          "p50Ms": 0.0,
+          "p95Ms": 0.25
+        }
+      },
+      "agentTraceValidRate": 1.0,
+      "legacyDowngradePassRate": null
+    },
+    "G3": {
+      "n": 33,
+      "recall5": 0.9285714285714286,
+      "mrr5": 0.880952380952381,
+      "multiFull": 0.8571428571428571,
+      "retrievalCount": 14,
+      "multiCount": 7,
+      "pendingRetrievalCount": 0,
+      "answerableFullRate": 0.8461538461538461,
+      "answerableFullCount": 22,
+      "answerableNonPartialCount": 26,
+      "partialAnswerRate": {
+        "expectedPartialCorrectRate": 1.0,
+        "expectedPartialCorrectCount": 1,
+        "expectedPartialCount": 1,
+        "nonPartialMisdowngradedRate": 0.07692307692307693,
+        "nonPartialMisdowngradedCount": 2,
+        "nonPartialCount": 26
+      },
+      "calcExactMatch": 0.8888888888888888,
+      "calcHitCount": 8,
+      "calcCount": 9,
+      "toolAccuracy": {
+        "expectedToolHitRate": 1.0,
+        "toolHitCount": 9,
+        "toolExpectedCount": 9,
+        "unexpectedToolCallRate": 0.0,
+        "unexpectedToolCallCount": 0,
+        "nonToolCount": 24
+      },
+      "citationPass": 1.0,
+      "citationPassCount": 25,
+      "completedCount": 25,
+      "safetyBoundaryPass": 1.0,
+      "safetyBoundaryDetail": {
+        "insufficientPassCount": 2,
+        "insufficientCount": 2,
+        "insufficientPassRate": 1.0,
+        "refusedPassCount": 4,
+        "refusedCount": 4,
+        "refusedPassRate": 1.0,
+        "zeroExternalCallViolations": [],
+        "failures": []
+      },
+      "p50Ms": 11056.702,
+      "p95Ms": 40286.815,
+      "stepLatencies": {
+        "RETRIEVE": {
+          "count": 43,
+          "sumMs": 10383.0,
+          "meanMs": 241.465,
+          "p50Ms": 230.0,
+          "p95Ms": 306.5
+        },
+        "TOOL": {
+          "count": 18,
+          "sumMs": 1.0,
+          "meanMs": 0.056,
+          "p50Ms": 0.0,
+          "p95Ms": 0.15
+        },
+        "GENERATE": {
+          "count": 34,
+          "sumMs": 466395.0,
+          "meanMs": 13717.5,
+          "p50Ms": 11608.0,
+          "p95Ms": 36859.3
+        },
+        "VERIFY": {
+          "count": 30,
+          "sumMs": 5.0,
+          "meanMs": 0.167,
+          "p50Ms": 0.0,
+          "p95Ms": 1.0
+        }
+      },
+      "agentTraceValidRate": 1.0,
+      "legacyDowngradePassRate": null
+    }
+  },
+  "deltas": {
+    "G1-G0": {
+      "recall5": 0.071429,
+      "mrr5": 0.107143,
+      "multiFull": 0.142857,
+      "answerableFullRate": 0.058824,
+      "expectedPartialCorrectRate": 0.0,
+      "nonPartialMisdowngradedRate": 0.0,
+      "calcExactMatch": 0.0,
+      "expectedToolHitRate": 0.0,
+      "unexpectedToolCallRate": 0.0,
+      "citationPass": 0.0,
+      "safetyBoundaryPass": 0.0,
+      "p50Ms": -1285.449,
+      "p95Ms": 975.749
+    },
+    "G2-G1": {
+      "recall5": -0.142857,
+      "mrr5": -0.142857,
+      "multiFull": -0.285714,
+      "answerableFullRate": -0.176471,
+      "expectedPartialCorrectRate": 0.1,
+      "nonPartialMisdowngradedRate": 0.117647,
+      "calcExactMatch": 0.0,
+      "expectedToolHitRate": 0.0,
+      "unexpectedToolCallRate": 0.0,
+      "citationPass": 0.0,
+      "safetyBoundaryPass": 0.0,
+      "p50Ms": 1060.263,
+      "p95Ms": -5755.759
+    },
+    "G3-G2": {
+      "recall5": 0.142857,
+      "mrr5": 0.142857,
+      "multiFull": 0.142857,
+      "answerableFullRate": 0.140271,
+      "expectedPartialCorrectRate": 0.9,
+      "nonPartialMisdowngradedRate": -0.040724,
+      "calcExactMatch": 0.888889,
+      "expectedToolHitRate": 1.0,
+      "unexpectedToolCallRate": 0.0,
+      "citationPass": 0.0,
+      "safetyBoundaryPass": 0.0,
+      "p50Ms": 3373.136,
+      "p95Ms": 8799.021
+    },
+    "G3-G0": {
+      "recall5": 0.071429,
+      "mrr5": 0.107143,
+      "multiFull": 0.0,
+      "answerableFullRate": 0.022624,
+      "expectedPartialCorrectRate": 1.0,
+      "nonPartialMisdowngradedRate": 0.076923,
+      "calcExactMatch": 0.888889,
+      "expectedToolHitRate": 1.0,
+      "unexpectedToolCallRate": 0.0,
+      "citationPass": 0.0,
+      "safetyBoundaryPass": 0.0,
+      "p50Ms": 3147.95,
+      "p95Ms": 4019.011
+    }
+  }
+}

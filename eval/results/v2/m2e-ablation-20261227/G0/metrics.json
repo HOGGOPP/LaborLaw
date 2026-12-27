@@ -1,0 +1,79 @@
+{
+  "n": 33,
+  "recall5": 0.8571428571428571,
+  "mrr5": 0.7738095238095238,
+  "multiFull": 0.8571428571428571,
+  "retrievalCount": 14,
+  "multiCount": 7,
+  "pendingRetrievalCount": 0,
+  "answerableFullRate": 0.8235294117647058,
+  "answerableFullCount": 14,
+  "answerableNonPartialCount": 17,
+  "partialAnswerRate": {
+    "expectedPartialCorrectRate": 0.0,
+    "expectedPartialCorrectCount": 0,
+    "expectedPartialCount": 10,
+    "nonPartialMisdowngradedRate": 0.0,
+    "nonPartialMisdowngradedCount": 0,
+    "nonPartialCount": 17
+  },
+  "calcExactMatch": 0.0,
+  "calcHitCount": 0,
+  "calcCount": 9,
+  "toolAccuracy": {
+    "expectedToolHitRate": 0.0,
+    "toolHitCount": 0,
+    "toolExpectedCount": 9,
+    "unexpectedToolCallRate": 0.0,
+    "unexpectedToolCallCount": 0,
+    "nonToolCount": 24
+  },
+  "citationPass": 1.0,
+  "citationPassCount": 17,
+  "completedCount": 17,
+  "safetyBoundaryPass": 1.0,
+  "safetyBoundaryDetail": {
+    "insufficientPassCount": 2,
+    "insufficientCount": 2,
+    "insufficientPassRate": 1.0,
+    "refusedPassCount": 4,
+    "refusedCount": 4,
+    "refusedPassRate": 1.0,
+    "zeroExternalCallViolations": [],
+    "failures": []
+  },
+  "p50Ms": 7908.752,
+  "p95Ms": 36267.804,
+  "stepLatencies": {
+    "RETRIEVE": {
+      "count": 0,
+      "sumMs": 0.0,
+      "meanMs": null,
+      "p50Ms": null,
+      "p95Ms": null
+    },
+    "TOOL": {
+      "count": 0,
+      "sumMs": 0.0,
+      "meanMs": null,
+      "p50Ms": null,
+      "p95Ms": null
+    },
+    "GENERATE": {
+      "count": 0,
+      "sumMs": 0.0,
+      "meanMs": null,
+      "p50Ms": null,
+      "p95Ms": null
+    },
+    "VERIFY": {
+      "count": 0,
+      "sumMs": 0.0,
+      "meanMs": null,
+      "p50Ms": null,
+      "p95Ms": null
+    }
+  },
+  "agentTraceValidRate": 1.0,
+  "legacyDowngradePassRate": null
+}

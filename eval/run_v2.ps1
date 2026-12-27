@@ -15,8 +15,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-$OutputEncoding = [Text.Encoding]::UTF8
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 
 if ($PSVersionTable.PSVersion.Major -ne 5) {

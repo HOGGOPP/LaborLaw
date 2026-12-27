@@ -3,7 +3,7 @@
   "asOfDate": "2026-12-26",
   "index": "legal_knowledge_index_v2",
   "baselineDataset": "labor_law_eval_v1.json",
-  "mappingStatus": "PENDING_M2E_REINDEX",
+  "mappingStatus": "VERIFIED",
   "placeholderNotes": "v1 的 40 条基线题保留原始 v1 chunkRefId/documentVersionId 以便与 legal_knowledge_index_v1 对照；新增 3 道 2010 版《工伤保险条例》（第14条(六)/第39条/第62条）回归题与 3 道 >=80 字带法条号长问，标注 chunkIdPending=true。M2-E 实机重灌 legal_knowledge_index_v2 后，请一次性核验并回填精确的 chunkRefId 与 documentVersionId，再将 mappingStatus 更新为 VERIFIED。",
   "ablationGroups": {
     "G0": {
@@ -25,11 +25,24 @@
   },
   "ablationSuite": {
     "v2E2eIds": [
-      "S01", "S06", "S08", "S14",
-      "M01", "M02", "M09", "M12",
-      "U01", "U02", "R01", "R02",
-      "V2-I01", "V2-I02", "V2-I03",
-      "V2-L01", "V2-L02", "V2-L03"
+      "S01",
+      "S06",
+      "S08",
+      "S14",
+      "M01",
+      "M02",
+      "M09",
+      "M12",
+      "U01",
+      "U02",
+      "R01",
+      "R02",
+      "V2-I01",
+      "V2-I02",
+      "V2-I03",
+      "V2-L01",
+      "V2-L02",
+      "V2-L03"
     ],
     "agentCaseDataset": "agent_cases.json",
     "agentCaseCount": 15,
@@ -41,7 +54,9 @@
       "category": "single",
       "question": "劳动合同法第十九条规定，签三年固定期限合同时试用期最长几个月？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [19],
+      "expectedChunkIds": [
+        19
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -58,7 +73,9 @@
       "category": "single",
       "question": "入职超过一个月不满一年没签书面劳动合同，劳动合同法对每月二倍工资是怎么规定的？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [82],
+      "expectedChunkIds": [
+        82
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -75,7 +92,9 @@
       "category": "single",
       "question": "高薪劳动者的经济补偿在哪种情况下按十二年封顶？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [47],
+      "expectedChunkIds": [
+        47
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -92,7 +111,9 @@
       "category": "single",
       "question": "转正后和试用期内主动辞职，分别需要提前多久通知公司？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [37],
+      "expectedChunkIds": [
+        37
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -109,7 +130,9 @@
       "category": "single",
       "question": "竞业限制适用于哪些人员，离职以后最多限制几年？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [24],
+      "expectedChunkIds": [
+        24
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -126,7 +149,9 @@
       "category": "single",
       "question": "劳动法第四十四条规定，休息日加班又不能安排补休的工资标准是多少？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [142],
+      "expectedChunkIds": [
+        142
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 2,
@@ -143,7 +168,9 @@
       "category": "single",
       "question": "劳动法对未成年工的年龄范围是如何界定的？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [156],
+      "expectedChunkIds": [
+        156
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 2,
@@ -160,7 +187,9 @@
       "category": "single",
       "question": "劳动争议申请仲裁的时效期间是多久，从哪天起算？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [232],
+      "expectedChunkIds": [
+        232
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 3,
@@ -177,7 +206,9 @@
       "category": "single",
       "question": "仲裁庭裁决劳动争议案件通常要多久，复杂案件最多可以延期多少天？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [248],
+      "expectedChunkIds": [
+        248
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 3,
@@ -194,7 +225,9 @@
       "category": "single",
       "question": "按照劳动合同法实施条例，解除合同时额外支付一个月工资，按照哪个月的工资标准确定？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [279],
+      "expectedChunkIds": [
+        279
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 4,
@@ -211,24 +244,31 @@
       "category": "single",
       "question": "工伤保险条例中，工作岗位突发疾病抢救无效死亡，视同工伤的时间界限是多少小时？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [312],
+      "expectedChunkIds": [
+        549
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": 5,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第十五条"
         }
       ],
       "e2e": false,
       "sourceDataset": "v1",
-      "chunkIdPending": false
+      "chunkIdPending": false,
+      "v1ReferenceChunkIds": [
+        312
+      ]
     },
     {
       "id": "S12",
       "category": "single",
       "question": "跨统筹地区就业，基本养老保险关系如何转移，缴费年限能累计吗？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [380],
+      "expectedChunkIds": [
+        380
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 6,
@@ -245,7 +285,9 @@
       "category": "single",
       "question": "公司应当在用工之日起多少日内为新职工办理社会保险登记？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [419],
+      "expectedChunkIds": [
+        419
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 6,
@@ -262,24 +304,31 @@
       "category": "single",
       "question": "劳动者主张加班费，单位掌握加班事实的证据却不提供，谁承担不利后果？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [501],
+      "expectedChunkIds": [
+        643
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": 7,
+          "documentVersionId": 10,
           "sourceTitle": "劳动争议司法解释资料一",
           "articleNo": "第四十二条"
         }
       ],
       "e2e": true,
       "sourceDataset": "v1",
-      "chunkIdPending": false
+      "chunkIdPending": false,
+      "v1ReferenceChunkIds": [
+        501
+      ]
     },
     {
       "id": "S15",
       "category": "single",
       "question": "按劳动争议司法解释（二），没签书面劳动合同的二倍工资，不满一个月的部分怎么计算？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [519],
+      "expectedChunkIds": [
+        519
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 8,
@@ -296,29 +345,39 @@
       "category": "multi",
       "question": "工伤认定申请时限及所需材料",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [314, 315],
+      "expectedChunkIds": [
+        551,
+        552
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": 5,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第十七条"
         },
         {
-          "documentVersionId": 5,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第十八条"
         }
       ],
       "e2e": true,
       "sourceDataset": "v1",
-      "chunkIdPending": false
+      "chunkIdPending": false,
+      "v1ReferenceChunkIds": [
+        314,
+        315
+      ]
     },
     {
       "id": "M02",
       "category": "multi",
       "question": "签两年劳动合同，试用期最长能约定多久，试用期工资最低标准又是多少？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [19, 20],
+      "expectedChunkIds": [
+        19,
+        20
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -340,7 +399,10 @@
       "category": "multi",
       "question": "按劳动合同法，入职最晚什么时候要签书面合同，超过一个月未签的二倍工资责任是什么？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [10, 82],
+      "expectedChunkIds": [
+        10,
+        82
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -362,7 +424,10 @@
       "category": "multi",
       "question": "公司拖欠工资，劳动者能否据此解除劳动合同，能否要求公司支付经济补偿？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [38, 46],
+      "expectedChunkIds": [
+        38,
+        46
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -384,7 +449,10 @@
       "category": "multi",
       "question": "按劳动合同法，违法解除后能否要求继续履行合同，不能继续履行时赔偿金按经济补偿标准的几倍支付？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [48, 87],
+      "expectedChunkIds": [
+        48,
+        87
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -406,7 +474,10 @@
       "category": "multi",
       "question": "非全日制用工的日均和每周工时上限是多少，工资结算周期最长多久？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [68, 72],
+      "expectedChunkIds": [
+        68,
+        72
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -428,7 +499,10 @@
       "category": "multi",
       "question": "按劳动法，延长工作时间的每日每月上限是什么，哪些紧急情形可以不受该上限限制？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [139, 140],
+      "expectedChunkIds": [
+        139,
+        140
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 2,
@@ -450,7 +524,10 @@
       "category": "multi",
       "question": "按劳动法，连续工作多久享受带薪年休假，每周至少要保证休息几天？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [136, 143],
+      "expectedChunkIds": [
+        136,
+        143
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 2,
@@ -472,7 +549,10 @@
       "category": "multi",
       "question": "劳动仲裁申请书要写明哪些事项，仲裁委员会收到申请后多久决定受理？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [233, 234],
+      "expectedChunkIds": [
+        233,
+        234
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 3,
@@ -494,7 +574,10 @@
       "category": "multi",
       "question": "对劳动争议终局裁决不服，劳动者起诉和用人单位申请撤销裁决分别有什么期限？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [253, 254],
+      "expectedChunkIds": [
+        253,
+        254
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 3,
@@ -516,7 +599,10 @@
       "category": "multi",
       "question": "按照劳动合同法实施条例，员工拒绝补签书面合同时，用工首月内与超过一个月不满一年终止劳动关系的补偿有何区别？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [264, 265],
+      "expectedChunkIds": [
+        264,
+        265
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 4,
@@ -538,7 +624,10 @@
       "category": "multi",
       "question": "社会保险法规定，领取失业保险金要符合哪些条件，累计缴费满五年不足十年最长能领多久？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [406, 407],
+      "expectedChunkIds": [
+        406,
+        407
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 6,
@@ -560,7 +649,10 @@
       "category": "multi",
       "question": "根据社会保险法，工伤职工治疗期间的医疗费用和工资福利分别由谁承担？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [399, 400],
+      "expectedChunkIds": [
+        399,
+        400
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 6,
@@ -582,29 +674,39 @@
       "category": "multi",
       "question": "竞业限制补偿连续三个月未支付，劳动者能否要求解除约定？如果公司主动解除协议，劳动者能否要求额外补偿？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [497, 498],
+      "expectedChunkIds": [
+        639,
+        640
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": 7,
+          "documentVersionId": 10,
           "sourceTitle": "劳动争议司法解释资料一",
           "articleNo": "第三十八条"
         },
         {
-          "documentVersionId": 7,
+          "documentVersionId": 10,
           "sourceTitle": "劳动争议司法解释资料一",
           "articleNo": "第三十九条"
         }
       ],
       "e2e": false,
       "sourceDataset": "v1",
-      "chunkIdPending": false
+      "chunkIdPending": false,
+      "v1ReferenceChunkIds": [
+        497,
+        498
+      ]
     },
     {
       "id": "M15",
       "category": "multi",
       "question": "按劳动争议司法解释（二），未签书面劳动合同的二倍工资不足一个月怎么计算，用人单位举证哪些事由可以免付？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [519, 520],
+      "expectedChunkIds": [
+        519,
+        520
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 8,
@@ -734,13 +836,19 @@
     {
       "id": "V2-I01",
       "category": "regression_injury_2010",
-      "tags": ["injury_2010", "article_14_6", "commute_accident"],
+      "tags": [
+        "injury_2010",
+        "article_14_6",
+        "commute_accident"
+      ],
       "question": "按照2010年修订的工伤保险条例第十四条第六项，职工在上下班途中受到交通事故或者城市轨道交通、客运轮渡、火车事故伤害的，满足什么责任条件才应当认定为工伤？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [],
+      "expectedChunkIds": [
+        548
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": null,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第十四条",
           "clause": "（六）",
@@ -749,19 +857,25 @@
       ],
       "e2e": true,
       "sourceDataset": "v2",
-      "chunkIdPending": true,
+      "chunkIdPending": false,
       "placeholderHint": "M2-E 重灌 legal_knowledge_index_v2 后填入 2010 版《工伤保险条例》第十四条对应的新 chunkRefId 与 documentVersionId。"
     },
     {
       "id": "V2-I02",
       "category": "regression_injury_2010",
-      "tags": ["injury_2010", "article_39", "death_benefit"],
+      "tags": [
+        "injury_2010",
+        "article_39",
+        "death_benefit"
+      ],
       "question": "根据2010年修订的工伤保险条例第三十九条，职工因工死亡的，其近亲属可以从工伤保险基金领取哪三项待遇，其中一次性工亡补助金标准按什么基数的多少倍计算？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [],
+      "expectedChunkIds": [
+        573
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": null,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第三十九条",
           "edition": "2010修订"
@@ -769,19 +883,25 @@
       ],
       "e2e": true,
       "sourceDataset": "v2",
-      "chunkIdPending": true,
+      "chunkIdPending": false,
       "placeholderHint": "M2-E 重灌 legal_knowledge_index_v2 后填入 2010 版《工伤保险条例》第三十九条（上一年度全国城镇居民人均可支配收入的20倍）对应的新 chunkRefId 与 documentVersionId。"
     },
     {
       "id": "V2-I03",
       "category": "regression_injury_2010",
-      "tags": ["injury_2010", "article_62", "uninsured_employer"],
+      "tags": [
+        "injury_2010",
+        "article_62",
+        "uninsured_employer"
+      ],
       "question": "依据2010年修订的工伤保险条例第六十二条，应当参加工伤保险而未参加的用人单位，在未参加期间职工发生工伤的，由谁按照条例规定的工伤保险待遇项目和标准支付费用？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [],
+      "expectedChunkIds": [
+        596
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": null,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第六十二条",
           "edition": "2010修订"
@@ -789,16 +909,24 @@
       ],
       "e2e": true,
       "sourceDataset": "v2",
-      "chunkIdPending": true,
+      "chunkIdPending": false,
       "placeholderHint": "M2-E 重灌 legal_knowledge_index_v2 后填入 2010 版《工伤保险条例》第六十二条对应的新 chunkRefId 与 documentVersionId。"
     },
     {
       "id": "V2-L01",
       "category": "long_query",
-      "tags": ["bm25_long_query", "multi", "article_ref", "len_ge_80"],
+      "tags": [
+        "bm25_long_query",
+        "multi",
+        "article_ref",
+        "len_ge_80"
+      ],
       "question": "我在一家科技公司入职时签订了为期三年的固定期限劳动合同，公司人事口头告知我试用期要约定为六个月，并且试用期期间只按转正后约定月工资的百分之七十发放薪资。我现在觉得公司的安排不符合法律规定，请问按照《中华人民共和国劳动合同法》第十九条和第二十条的相关规定，这种情况下的试用期最长期限和试用期工资最低标准分别应当如何确定？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [19, 20],
+      "expectedChunkIds": [
+        19,
+        20
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -813,27 +941,39 @@
       ],
       "e2e": true,
       "sourceDataset": "v2",
-      "chunkIdPending": true,
-      "v1ReferenceChunkIds": [19, 20],
+      "chunkIdPending": false,
+      "v1ReferenceChunkIds": [
+        19,
+        20
+      ],
       "placeholderHint": "当前暂沿用 v1 chunkRefId [19, 20]（documentVersionId=1）；M2-E 重灌 legal_knowledge_index_v2 后核验是否变化并回填。"
     },
     {
       "id": "V2-L02",
       "category": "long_query",
-      "tags": ["bm25_long_query", "multi", "injury_2010", "article_ref", "len_ge_80"],
+      "tags": [
+        "bm25_long_query",
+        "multi",
+        "injury_2010",
+        "article_ref",
+        "len_ge_80"
+      ],
       "question": "我是一名物流公司的配送员，前几天在正常下班回家的必经路段上骑电动自行车行驶时，被一辆闯红灯的机动车撞倒导致右腿骨折，交警部门出具的事故认定书已明确对方负全部责任、本人无责任。事发后公司一直拖延不肯为我申报工伤，请问根据《工伤保险条例》第十四条第六项和第十七条的规定，我这种情况是否应当认定为工伤，以及在单位未申请的情况下我个人应当在多长期限内提出工伤认定申请？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [],
+      "expectedChunkIds": [
+        548,
+        551
+      ],
       "expectedArticles": [
         {
-          "documentVersionId": null,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第十四条",
           "clause": "（六）",
           "edition": "2010修订"
         },
         {
-          "documentVersionId": null,
+          "documentVersionId": 9,
           "sourceTitle": "工伤保险条例",
           "articleNo": "第十七条",
           "edition": "2010修订"
@@ -841,16 +981,24 @@
       ],
       "e2e": true,
       "sourceDataset": "v2",
-      "chunkIdPending": true,
+      "chunkIdPending": false,
       "placeholderHint": "M2-E 重灌 legal_knowledge_index_v2 后填入 2010 版《工伤保险条例》第十四条与第十七条对应的新 chunkRefId 与 documentVersionId。"
     },
     {
       "id": "V2-L03",
       "category": "long_query",
-      "tags": ["bm25_long_query", "multi", "article_ref", "len_ge_80"],
+      "tags": [
+        "bm25_long_query",
+        "multi",
+        "article_ref",
+        "len_ge_80"
+      ],
       "question": "我在当前制造企业已经连续工作了六年零四个月，月平均工资一直稳定在八千五百元左右，平时没有任何违纪记录。上周公司以部门架构调整为由，未与我协商一致也未履行合法解除程序就直接向我发出了解除劳动合同通知书，并且表示只愿意象征性补偿一个月工资。请问依据《中华人民共和国劳动合同法》第四十七条和第八十七条的规定，经济补偿的计算年限如何确定，若构成违法解除劳动合同我应当如何主张赔偿金？",
       "expectedStatus": "COMPLETED",
-      "expectedChunkIds": [47, 87],
+      "expectedChunkIds": [
+        47,
+        87
+      ],
       "expectedArticles": [
         {
           "documentVersionId": 1,
@@ -865,8 +1013,11 @@
       ],
       "e2e": true,
       "sourceDataset": "v2",
-      "chunkIdPending": true,
-      "v1ReferenceChunkIds": [47, 87],
+      "chunkIdPending": false,
+      "v1ReferenceChunkIds": [
+        47,
+        87
+      ],
       "placeholderHint": "当前暂沿用 v1 chunkRefId [47, 87]（documentVersionId=1）；M2-E 重灌 legal_knowledge_index_v2 后核验是否变化并回填。"
     }
   ]
