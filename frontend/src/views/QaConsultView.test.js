@@ -40,9 +40,12 @@ describe('QaConsultView', () => {
         question: '',
         request: null,
         result: null,
-        error: null
+        error: null,
+        previousResults: [],
+        confirmedCounts: {}
       }),
       submit: vi.fn().mockResolvedValue(),
+      submitContinuation: vi.fn().mockResolvedValue(),
       retry: vi.fn().mockResolvedValue(),
       newSession: vi.fn()
     }
@@ -291,5 +294,126 @@ describe('QaConsultView', () => {
 
     expect(harness.conversation.newSession).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="qa-question"]').element.value).toBe('')
+  })
+
+  it('renders agent_trace details closed with partial badge and strips unsafe fields', () => {
+    harness.conversation.state.phase = 'completed'
+    harness.conversation.state.result = completedResult({
+      answerId: '01K10000000000000000000000',
+      citations: [{ citationNo: 1, sourceTitle: '中华人民共和国劳动合同法', articleNo: '第八十二条', quote: '原文' }],
+      agent_trace: {
+        version: 1,
+        route: 'AGENT',
+        partial: true,
+        raw_secret: 'must-not-render',
+        steps: [
+          { type: 'RETRIEVE', item_id: 'i1', hit_count: 3, elapsed_ms: 15, prompt: 'hidden-prompt' },
+          { type: 'TOOL', item_id: 'i2', tool: 'calc_double_wage', elapsed_ms: 1, raw_input: '99999' }
+        ],
+        items: [
+          { item_id: 'i1', status: 'ANSWERED', citation_nos: [1, 99] },
+          { item_id: 'i2', status: 'MISSING_PARAMS', citation_nos: [] },
+          { item_id: 'i3', status: 'INSUFFICIENT', citation_nos: [] }
+        ],
+        missing_params: [
+          {
+            item_id: 'i2',
+            tool: 'calc_double_wage',
+            key: 'unpaid_months',
+            type: 'integer',
+            label: '差额月数',
+            required: true,
+            format: 'months',
+            constraints: { min: 1, max: 11 }
+          }
+        ]
+      }
+    })
+    const wrapper = mountView()
+
+    const badge = wrapper.get('.qa-badge')
+    expect(badge.text()).toBe('部分已核验 / 待补充')
+    expect(badge.attributes('data-partial')).toBe('true')
+
+    const traceDetails = wrapper.get('details.trace')
+    expect(traceDetails.element.open).toBe(false)
+    const trace = wrapper.get('[data-testid="qa-agent-trace"]')
+    expect(trace.text()).toContain('智能规划')
+    expect(trace.text()).toContain('检索')
+    expect(trace.text()).toContain('命中 3 条')
+    expect(trace.text()).toContain('15 ms')
+    expect(trace.text()).toContain('二倍工资差额计算')
+    expect(trace.text()).toContain('calc_double_wage')
+    expect(trace.text()).toContain('1 ms')
+    expect(trace.text()).toContain('已回答')
+    expect(trace.text()).toContain('待补参')
+    expect(trace.text()).toContain('依据不足')
+    expect(trace.text()).toContain('[1]')
+    expect(trace.text()).not.toContain('[99]')
+    expect(wrapper.html()).not.toContain('must-not-render')
+    expect(wrapper.html()).not.toContain('hidden-prompt')
+    expect(wrapper.html()).not.toContain('99999')
+  })
+
+  it('safely degrades unknown agent_trace versions and hides param form', () => {
+    harness.conversation.state.phase = 'completed'
+    harness.conversation.state.result = completedResult({
+      answerId: '01K10000000000000000000000',
+      citations: [{ citationNo: 1, sourceTitle: '劳动合同法', articleNo: '第十条', quote: '原文' }],
+      agent_trace: {
+        version: 99,
+        route: 'AGENT',
+        partial: true,
+        missing_params: [{
+          item_id: 'i2', tool: 'calc_double_wage', key: 'unpaid_months',
+          type: 'integer', label: '差额月数', required: true
+        }]
+      }
+    })
+    const wrapper = mountView()
+
+    expect(wrapper.get('.qa-badge').text()).toBe('已完成 · 已核验依据')
+    expect(wrapper.get('.qa-badge').attributes('data-partial')).toBeUndefined()
+    expect(wrapper.find('[data-testid="qa-agent-trace"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="qa-param-form"]').exists()).toBe(false)
+  })
+
+  it('renders progressive param form and submits continuation on consult page', async () => {
+    harness.conversation.state.phase = 'completed'
+    harness.conversation.state.result = completedResult({
+      answerId: '01K10000000000000000000000',
+      agent_trace: {
+        version: 1,
+        route: 'AGENT',
+        partial: true,
+        steps: [],
+        items: [{ item_id: 'i2', status: 'MISSING_PARAMS', citation_nos: [] }],
+        missing_params: [{
+          item_id: 'i2',
+          tool: 'calc_double_wage',
+          key: 'unpaid_months',
+          type: 'integer',
+          label: '差额月数',
+          required: true,
+          format: 'months',
+          constraints: { min: 1, max: 11 }
+        }]
+      }
+    })
+    harness.conversation.state.previousResults = [{
+      question: '上一轮问题',
+      result: completedResult({ answerId: '01K09999999999999999999999' })
+    }]
+    const wrapper = mountView()
+
+    expect(wrapper.find('[data-testid="qa-previous-results"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="qa-param-input-unpaid_months"]').setValue('3')
+    await wrapper.get('[data-testid="qa-param-form"] form').trigger('submit')
+
+    expect(harness.conversation.submitContinuation).toHaveBeenCalledWith({
+      parentAnswerId: '01K10000000000000000000000',
+      itemId: 'i2',
+      params: { unpaid_months: '3' }
+    })
   })
 })
