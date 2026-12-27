@@ -153,6 +153,40 @@ describe('QaConsultView', () => {
     expect(wrapper.text()).not.toContain('人社部门劳动保障监察指引')
   })
 
+  it('shows each chunk once in citation number order in both the chips and the trace', async () => {
+    const first = { citationNo: 1, chunkRefId: 315, articleNo: '第十八条', quote: '乙' }
+    const second = { citationNo: 2, chunkRefId: 314, articleNo: '第十七条', quote: '甲' }
+    const citations = [second, second, first, first, second, first, second]
+    harness.conversation.state.phase = 'completed'
+    harness.conversation.state.result = completedResult({ citations })
+    const wrapper = mountView()
+
+    const chips = wrapper.findAll('.citation-chip')
+    expect(chips.map(chip => chip.get('b').text())).toEqual(['[1]', '[2]'])
+    await chips[0].trigger('click')
+    expect(wrapper.get('blockquote').text()).toBe('乙')
+    expect(wrapper.get('details').text()).toContain('引用 2 条')
+    expect(wrapper.findAll('details .trace-tags + .trace-tags code').map(tag => tag.text()))
+      .toEqual(['引用 1', '片段 ID 315', '引用 2', '片段 ID 314'])
+    expect(citations.map(item => item.citationNo)).toEqual([2, 2, 1, 1, 2, 1, 2])
+  })
+
+  it('uses chunk IDs even when two fragments share an article and rounds scores to four places', () => {
+    const article = { sourceTitle: '工伤保险条例', articleNo: '第十七条' }
+    harness.conversation.state.phase = 'completed'
+    harness.conversation.state.result = completedResult({
+      citations: [
+        { ...article, citation_no: 10, chunk_ref_id: 42, relevance_score: 0.029726775956284153 },
+        { ...article, citationNo: 2, chunkRefId: 41, relevanceScore: 0.03200204813108039 },
+        { ...article, citationNo: 3, chunkRefId: 41 }
+      ]
+    })
+    const wrapper = mountView()
+    expect(wrapper.findAll('.citation-chip b').map(label => label.text())).toEqual(['[2]', '[10]'])
+    expect(wrapper.findAll('details code').map(tag => tag.text()).filter(text => text.startsWith('相关度')))
+      .toEqual(['相关度 0.0320', '相关度 0.0297'])
+  })
+
   it('omits citation links with unsafe URL schemes', async () => {
     harness.conversation.state.result = completedResult({
       citations: [{
@@ -180,8 +214,24 @@ describe('QaConsultView', () => {
     const wrapper = mountView()
 
     expect(wrapper.get(`[data-testid="qa-${phase}"]`).text()).toContain(guidance)
-    expect(wrapper.find('.conclusion, .opinion-columns, .trace').exists()).toBe(false)
+    expect(wrapper.find('.conclusion, .opinion-columns').exists()).toBe(false)
+    expect(wrapper.find('.trace').exists()).toBe(phase === 'insufficient')
     expect(wrapper.get('.qa-badge').attributes('data-status')).toBe(phase.toUpperCase())
+  })
+
+  it('starts an insufficient trace closed and exposes only public metadata', () => {
+    harness.conversation.state.phase = 'insufficient'
+    harness.conversation.state.result = {
+      status: 'INSUFFICIENT', citations: [], degraded: false,
+      sessionToken: 'not-public', diagnosticCode: 'not-public'
+    }
+    const wrapper = mountView()
+    const trace = wrapper.get('details')
+    expect(trace.element.open).toBe(false)
+    expect(trace.get('summary').text()).toBe('查看检索与溯源详情')
+    expect(trace.findAll('code').map(tag => tag.text())).toEqual(['INSUFFICIENT', '引用 0 条', '未降级'])
+    expect(wrapper.html()).not.toContain('not-public')
+    expect(wrapper.find('.citation-chip').exists()).toBe(false)
   })
 
   it('switches sources and limits trace details to returned fields, including zeroes', async () => {
@@ -204,7 +254,7 @@ describe('QaConsultView', () => {
     expect(wrapper.find('blockquote').exists()).toBe(false)
     const trace = wrapper.get('details')
     expect(trace.element.open).toBe(false)
-    for (const field of ['引用 2 条', '文档版本 ID 19', '片段 ID 61', '相关度 0', '未降级']) {
+    for (const field of ['引用 2 条', '文档版本 ID 19', '片段 ID 61', '相关度 0.0000', '未降级']) {
       expect(trace.text()).toContain(field)
     }
     expect(wrapper.html()).not.toContain('not-public')

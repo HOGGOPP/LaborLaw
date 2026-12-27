@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Calendar, Clock, RefreshRight } from '@element-plus/icons-vue'
+import QaBadge from '../components/QaBadge.vue'
 import QaOpinion from '../components/QaOpinion.vue'
 import { getQaSessionHistory, normalizeQaHistoryPage } from '../api/qaHistory'
 import {
@@ -14,6 +15,10 @@ const emit = defineEmits(['open-consult'])
 
 const sessions = ref(listQaSessions())
 const session = ref(loadQaSession() || sessions.value[0] || null)
+const previews = reactive(new Map())
+const sessionOptions = computed(() => sessions.value.map(item => ({
+  item, preview: previews.get(item.sessionId)
+})))
 const rows = ref([])
 const loading = ref(false)
 const viewState = ref(session.value ? 'ready' : 'no-session')
@@ -37,11 +42,42 @@ function syncSessions() {
   const available = listQaSessions()
   const selectedId = session.value?.sessionId
   const active = loadQaSession()
+  previews.clear()
   sessions.value = available
   session.value = (active && available.find(item => item.sessionId === active.sessionId))
     || available.find(item => item.sessionId === selectedId)
     || available[0]
     || null
+}
+
+function questionSummary(question) {
+  const chars = Array.from(question?.trim().replace(/\s+/g, ' ') || '')
+  return chars.slice(0, 14).join('') + (chars.length > 14 ? '…' : '')
+}
+
+async function loadPreview({ sessionId, sessionToken }, firstPage) {
+  const preview = reactive({})
+  previews.set(sessionId, preview)
+  const readOne = async pageNo => normalizeQaHistoryPage(
+    await getQaSessionHistory(sessionId, sessionToken, { pageNo, pageSize: 1 })
+  )
+  try {
+    // 历史按提问倒序返回。仅在首问不在本页时补查最后一条，不保存提问到浏览器存储。
+    const latest = firstPage ?? await readOne(1)
+    if (disposed || previews.get(sessionId) !== preview) return
+    preview.status = latest.records[0]?.status
+    const oldest = latest.pages > 1 ? await readOne(latest.total) : latest
+    preview.summary = questionSummary(oldest.records.at(-1)?.question)
+  } catch {
+    // 摘要不可用时保留会话编号，只有选中会话的详情请求可以处理凭据失效。
+  }
+}
+
+async function loadOtherPreviews(requestGenerationAtStart) {
+  for (const item of sessions.value) {
+    if (!isCurrent(requestGenerationAtStart)) return
+    if (!isSameSession(item, session.value) && !previews.has(item.sessionId)) await loadPreview(item)
+  }
 }
 
 function handleSessionsChanged() {
@@ -102,6 +138,8 @@ async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pag
     pagination.pageSize = page.size
     pagination.total = page.total
     pagination.pages = page.pages
+    if (page.current === 1) loadPreview(capturedSession, page)
+    else if (!previews.has(capturedSession.sessionId)) loadPreview(capturedSession)
   } catch (error) {
     if (!isCurrent(requestGenerationAtStart)) return
 
@@ -116,7 +154,10 @@ async function loadHistory(pageNo = pagination.pageNo, pageSize = pagination.pag
       viewState.value = 'failed'
     }
   } finally {
-    if (isCurrent(requestGenerationAtStart)) loading.value = false
+    if (isCurrent(requestGenerationAtStart)) {
+      loading.value = false
+      loadOtherPreviews(requestGenerationAtStart)
+    }
   }
 }
 
@@ -160,14 +201,16 @@ onUnmounted(() => {
       aria-label="历史会话"
     >
       <el-button
-        v-for="(item, index) in sessions"
+        v-for="({ item, preview }, index) in sessionOptions"
         :key="item.sessionId"
         data-testid="qa-history-session"
         :type="isSameSession(session, item) ? 'primary' : 'default'"
         :aria-pressed="isSameSession(session, item)"
         @click="selectSession(item)"
       >
-        历史会话 {{ sessions.length - index }}
+        <span>历史会话 {{ sessions.length - index }}</span>
+        <QaBadge v-if="preview?.status" :status="preview.status" />
+        <span v-if="preview?.summary" class="qa-session-summary">{{ preview.summary }}</span>
       </el-button>
     </nav>
 

@@ -149,6 +149,84 @@ describe('QaHistoryView', () => {
     expect(wrapper.text()).not.toContain(newerRow.question)
   })
 
+  it('previews the first question and latest status of every session before switching', async () => {
+    const firstQuestion = '2026年杭州市月最低工资标准是多少'
+    const records = {
+      one: [{ question: '工伤申请时限？', status: 'COMPLETED' }],
+      two: [{ question: firstQuestion, status: 'INSUFFICIENT' }],
+      three: [
+        { answerId: 'latest', sequenceNo: 2, question: '后续问题', status: 'REFUSED' },
+        { answerId: 'first', sequenceNo: 1, question: '  如何   准备材料？ ', status: 'COMPLETED' }
+      ]
+    }
+    for (const sessionId of Object.keys(records)) {
+      saveQaSession({ sessionId, sessionToken: TOKEN + sessionId })
+    }
+    const request = vi.spyOn(qaHistory, 'getQaSessionHistory').mockImplementation(async sessionId => ({
+      records: records[sessionId]
+    }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    const buttons = wrapper.findAll('nav[aria-label="历史会话"] button')
+    expect(buttons.map(button => button.attributes('aria-pressed'))).toEqual(['true', 'false', 'false'])
+    expect(buttons[0].text()).toContain('历史会话 3')
+    expect(buttons[0].text()).toContain('如何 准备材料？')
+    expect(buttons[0].text()).not.toContain('后续问题')
+    expect(buttons[1].text()).toContain(firstQuestion.slice(0, 14) + '…')
+    expect(buttons[1].text()).not.toContain(firstQuestion)
+    expect(buttons[2].text()).toContain('工伤申请时限？')
+    expect(buttons.map(button => button.get('.qa-badge').text()))
+      .toEqual(['安全拒答', '依据不足 · 已拦截', '已完成'])
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request).toHaveBeenCalledWith('one', TOKEN + 'one', { pageNo: 1, pageSize: 1 })
+    expect(wrapper.html()).not.toContain(TOKEN)
+    expect(JSON.stringify(sessionStorage)).not.toContain('材料')
+  })
+
+  it('fetches just the oldest question for a multi-page preview and keeps its latest status', async () => {
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    const request = vi.spyOn(qaHistory, 'getQaSessionHistory')
+      .mockResolvedValueOnce({ records: [historyRow], current: 1, size: 10, total: 23, pages: 3 })
+      .mockResolvedValueOnce({ records: [{ question: '首问内容', status: 'REFUSED' }] })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(request).toHaveBeenLastCalledWith(SESSION_ID, TOKEN, { pageNo: 23, pageSize: 1 })
+    const button = wrapper.get('[data-testid="qa-history-session"]')
+    expect(button.text()).toContain('首问内容')
+    expect(button.text()).toContain('已完成')
+    expect(wrapper.get('[data-testid="qa-history-item"]').text()).toContain(historyRow.question)
+  })
+
+  it('keeps the numbered switch usable when previews fail or contain only an answer ID', async () => {
+    archiveQaSession({ sessionId: 'older', sessionToken: 'old-secret' })
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    vi.spyOn(qaHistory, 'getQaSessionHistory')
+      .mockResolvedValueOnce({ records: [{ answerId: 'answer-only' }] })
+      .mockRejectedValueOnce({ response: { status: 403 } })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="qa-history-session"]').map(button => button.text()))
+      .toEqual(['历史会话 2', '历史会话 1'])
+    expect(wrapper.find('[data-testid="qa-history-expired"]').exists()).toBe(false)
+    expect(loadQaSession()).toEqual({ sessionId: SESSION_ID, sessionToken: TOKEN })
+  })
+
+  it('keeps other previews available when the selected history fails to load', async () => {
+    archiveQaSession({ sessionId: 'older', sessionToken: 'old-secret' })
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    vi.spyOn(qaHistory, 'getQaSessionHistory')
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce({ records: [{ question: '另一个会话', status: 'COMPLETED' }] })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="qa-history-failed"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="qa-history-session"]')[1].text()).toContain('另一个会话')
+  })
+
   it('discovers a stale request archived while the history view is open', async () => {
     vi.spyOn(qaHistory, 'getQaSessionHistory').mockResolvedValue({
       records: [historyRow], total: 1, current: 1, size: 10, pages: 1
@@ -198,6 +276,37 @@ describe('QaHistoryView', () => {
     expect(wrapper.html()).not.toContain(TOKEN)
     expect(wrapper.text()).not.toContain('问题分类ID')
     expect(wrapper.text()).not.toContain('关键结论ID')
+  })
+
+  it('deduplicates history by title and article when chunk IDs are omitted', async () => {
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    const first = { citationNo: 1, sourceTitle: '工伤保险条例', articleNo: '第十八条', relevanceScore: 0.03200204813108039 }
+    const second = { citationNo: 2, sourceTitle: '工伤保险条例', articleNo: '第十七条', relevanceScore: 0.029726775956284153 }
+    const other = { ...second, citationNo: 3, sourceTitle: '劳动合同法' }
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockResolvedValue({
+      records: [{ ...historyRow, citations: [second, first, { ...first, quote: '另一段' }, second, other] }]
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('.citation-chip b').map(label => label.text())).toEqual(['[1]', '[2]', '[3]'])
+    expect(wrapper.get('details').text()).toContain('引用 3 条')
+    expect(wrapper.findAll('details .trace-tags + .trace-tags code').map(tag => tag.text()))
+      .toEqual(['引用 1', '相关度 0.0320', '引用 2', '相关度 0.0297', '引用 3', '相关度 0.0297'])
+  })
+
+  it('shows a closed trace for an insufficient answer even with only its public status', async () => {
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockResolvedValue({
+      records: [{ answerId: 'u01', status: 'INSUFFICIENT' }]
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const trace = wrapper.get('[data-testid="qa-history-item"] details')
+    expect(trace.element.open).toBe(false)
+    expect(trace.get('code').text()).toBe('INSUFFICIENT')
+    expect(trace.text()).not.toMatch(/引用|降级|相关度/)
   })
 
   it('discovers a session created after the history view mounted', async () => {
