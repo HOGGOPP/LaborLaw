@@ -6,7 +6,9 @@ import com.laborlaw.ragkbdemo.rag.retrieval.RagRetrievalHit;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Component
 public class EvidenceContextFactory {
@@ -31,6 +33,34 @@ public class EvidenceContextFactory {
         }
         return new EvidenceContext(blocks);
     }
+
+    /** Creates an evidence context deduplicated by (chunkRefId, documentVersionId) while preserving order. */
+    public EvidenceContext createUnique(List<RagRetrievalHit> hits) {
+        List<RagRetrievalHit> uniqueHits = new ArrayList<>();
+        Set<EvidenceKey> seen = new LinkedHashSet<>();
+        for (RagRetrievalHit hit : hits == null ? List.<RagRetrievalHit>of() : hits) {
+            validateIds(hit);
+            if (seen.add(new EvidenceKey(hit.chunkRefId(), hit.documentVersionId()))) {
+                uniqueHits.add(hit);
+            }
+        }
+        return create(uniqueHits);
+    }
+
+    /** Merges multiple frozen item contexts into one unique, deterministically renumbered context. */
+    public EvidenceContext merge(List<EvidenceContext> contexts) {
+        if (contexts == null) return create(List.of());
+        List<RagRetrievalHit> collected = new ArrayList<>();
+        for (EvidenceContext context : contexts) {
+            if (context == null) throw new IllegalArgumentException("evidence context must not be null");
+            for (EvidenceContext.Block block : context.blocks()) {
+                collected.add(block.hit());
+            }
+        }
+        return createUnique(collected);
+    }
+
+    private record EvidenceKey(long chunkRefId, long documentVersionId) { }
 
     private void validateIds(RagRetrievalHit hit) {
         if (hit == null || hit.chunkRefId() == null || hit.chunkRefId() <= 0) {

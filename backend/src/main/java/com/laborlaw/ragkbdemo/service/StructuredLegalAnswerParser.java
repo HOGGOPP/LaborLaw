@@ -40,19 +40,26 @@ public class StructuredLegalAnswerParser {
     private final ObjectMapper parserMapper;
 
     public StructuredLegalAnswerParser(ObjectMapper objectMapper) {
+        this.parserMapper = strictObjectMapper(objectMapper);
+    }
+
+    public static ObjectMapper strictObjectMapper(ObjectMapper objectMapper) {
         if (objectMapper == null) throw new IllegalArgumentException("objectMapper must not be null");
-        this.parserMapper = objectMapper.copy()
+        ObjectMapper strict = objectMapper.copy()
                 .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
                 .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                 .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS);
-        this.parserMapper.coercionConfigFor(LogicalType.Integer)
+        strict.coercionConfigFor(LogicalType.Integer)
                 .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
-        this.parserMapper.coercionConfigFor(LogicalType.Textual)
+        strict.coercionConfigFor(LogicalType.Textual)
                 .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
                 .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
                 .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail);
+        return strict;
     }
+
+    public static String jsonNonBlankPattern() { return JSON_NON_BLANK_PATTERN; }
 
     public String responseSchema() { return RESPONSE_SCHEMA; }
 
@@ -103,8 +110,20 @@ public class StructuredLegalAnswerParser {
         }
     }
 
+    public List<RagRetrievalHit> resolveCitations(List<Integer> citationNos, EvidenceContext context) {
+        return citations(citationNos, context);
+    }
+
+    public List<String> validateBoundedList(List<String> values, int maximumItems) {
+        return boundedList(values, maximumItems);
+    }
+
+    public String validateBoundedText(String value, int maximumChars) {
+        return bounded(value, maximumChars);
+    }
+
     private List<RagRetrievalHit> citations(List<Integer> citationNos, EvidenceContext context) {
-        if (citationNos == null) throw invalid();
+        if (citationNos == null || context == null) throw invalid();
         Set<Integer> unique = new HashSet<>();
         List<RagRetrievalHit> resolved = new ArrayList<>();
         for (Integer citationNo : citationNos) {

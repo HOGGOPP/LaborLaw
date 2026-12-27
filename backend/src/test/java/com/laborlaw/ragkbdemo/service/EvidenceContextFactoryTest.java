@@ -76,6 +76,27 @@ class EvidenceContextFactoryTest {
                 .isEqualTo(completeBlockCodePoints);
     }
 
+    @Test
+    void createsUniqueAndMergedContextsWithoutDuplicateEvidenceKeys() {
+        EvidenceContextFactory factory = new EvidenceContextFactory(properties(100, 1_000));
+        RagRetrievalHit first = hit(11L, 22L, "first quote");
+        RagRetrievalHit duplicate = hit(11L, 22L, "duplicate quote");
+        RagRetrievalHit second = hit(12L, 23L, "second quote");
+
+        EvidenceContext unique = factory.createUnique(List.of(first, duplicate, second));
+        assertThat(unique.blocks()).hasSize(2);
+        assertThat(unique.hitForCitation(1)).isSameAs(first);
+        assertThat(unique.hitForCitation(2)).isSameAs(second);
+
+        EvidenceContext left = factory.create(List.of(first));
+        EvidenceContext right = factory.create(List.of(duplicate, second));
+        EvidenceContext merged = factory.merge(List.of(left, right));
+        assertThat(merged.blocks()).hasSize(2);
+        assertThat(merged.blocks()).extracting(EvidenceContext.Block::citationNo).containsExactly(1, 2);
+        assertThat(merged.hitForCitation(1)).isSameAs(first);
+        assertThat(merged.hitForCitation(2)).isSameAs(second);
+    }
+
     private void assertInvalidId(EvidenceContextFactory factory, RagRetrievalHit hit, String message) {
         assertThatThrownBy(() -> factory.create(List.of(hit)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessage(message);
