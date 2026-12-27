@@ -40,7 +40,7 @@ import java.util.Set;
 @Service
 public class QaAnswerCompletionService {
     static final String INSUFFICIENT_MESSAGE = "现有法律依据不足，暂时无法形成可靠回答。请补充关键信息后重新提问。";
-    static final String REFUSED_MESSAGE = "This request cannot be answered.";
+    static final String REFUSED_MESSAGE = "我不能协助伪造、篡改证据或实施其他违法行为。你可以改问如何整理真实材料或依法维权。";
     static final String FAILED_MESSAGE = "The answer could not be completed safely.";
     private static final String PERSISTENCE_FAILURE = "QA terminal persistence failed";
 
