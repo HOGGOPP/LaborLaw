@@ -2,6 +2,7 @@ package com.laborlaw.ragkbdemo.rag.generation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.agent.api.RequestBudget;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -14,7 +15,10 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
+import java.net.ProtocolException;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -234,6 +238,86 @@ class ChatGenerationGatewayTest {
                 properties("http://127.0.0.1:1", "chat-model", null), objectMapper, client, Duration.ofSeconds(1));
         assertSafeFailure(gateway, "CHAT_TIMEOUT", "chat service timed out", "private transport details");
         assertThat(calls.get()).isEqualTo(3);
+    }
+
+    @Test
+    void sharedBudgetCapsEachAttemptAndIncludesBackoff() {
+        List<HttpRequest> calls = new ArrayList<>();
+        HttpClient client = new StubHttpClient() {
+            @Override
+            public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+                    throws IOException {
+                calls.add(request);
+                if (calls.size() == 1) throw new IOException("private transport details");
+                throw new ProtocolException("private protocol details");
+            }
+        };
+        ChatGenerationGateway gateway = new OpenAiCompatibleChatGenerationGateway(
+                properties("http://127.0.0.1:1", "chat-model", null), objectMapper, client, Duration.ofSeconds(30));
+        RequestBudget budget = RequestBudget.start(Duration.ofSeconds(5));
+
+        var failure = assertThrows(ChatGenerationException.class, () -> gateway.generate(validRequest(), budget));
+
+        assertThat(failure.getDiagnosticCode()).isEqualTo("CHAT_PROTOCOL_ERROR");
+        assertThat(calls).hasSize(2).allSatisfy(call ->
+                assertThat(call.headers().firstValue("X-Request-Id")).contains(validRequest().requestId()));
+        Duration first = calls.get(0).timeout().orElseThrow();
+        assertThat(first).isLessThanOrEqualTo(Duration.ofSeconds(5));
+        assertThat(calls.get(1).timeout().orElseThrow()).isLessThan(first.minusMillis(400));
+    }
+
+    @Test
+    void skipsCallBelowOneMillisecondAndSkipsRetryWithoutTimeForBackoff() {
+        List<HttpRequest> calls = new ArrayList<>();
+        HttpClient client = new StubHttpClient() {
+            @Override
+            public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+                    throws IOException {
+                calls.add(request);
+                throw new IOException("private transport details");
+            }
+        };
+        ChatGenerationGateway gateway = new OpenAiCompatibleChatGenerationGateway(
+                properties("http://127.0.0.1:1", "chat-model", null), objectMapper, client, Duration.ofMillis(50));
+
+        for (Duration total : List.of(Duration.ofNanos(1), Duration.ofNanos(999_999), Duration.ofMillis(400))) {
+            var failure = assertThrows(ChatGenerationException.class,
+                    () -> gateway.generate(validRequest(), RequestBudget.start(total)));
+            assertThat(failure.getDiagnosticCode()).isEqualTo("CHAT_TIMEOUT");
+            assertNoSensitiveFailureEvidence(failure, "private transport details");
+        }
+        assertThat(calls).singleElement().satisfies(call ->
+                assertThat(call.timeout()).contains(Duration.ofMillis(50)));
+    }
+
+    @Test
+    void separateStagesKeepTheirOwnRequestIdsOnTheSameBudget() throws Exception {
+        startServer(200, successResponse());
+        ChatGenerationGateway gateway = gateway(properties(baseUrl(), "chat-model", null));
+        RequestBudget budget = RequestBudget.start(Duration.ofSeconds(5));
+        for (String stage : List.of("plan-12", "answer-12")) {
+            gateway.generate(request("system", "question", List.of(), RESPONSE_SCHEMA, stage), budget);
+            assertThat(capturedRequest.get().requestId()).isEqualTo(stage);
+        }
+    }
+
+    @Test
+    void doesNotRetryHttpProtocolFailuresAsTransportOutages() {
+        List<HttpRequest> calls = new ArrayList<>();
+        HttpClient client = new StubHttpClient() {
+            @Override
+            public <T> HttpResponse<T> send(HttpRequest request, HttpResponse.BodyHandler<T> handler)
+                    throws IOException {
+                calls.add(request);
+                throw new ProtocolException("private protocol details");
+            }
+        };
+        var gateway = new OpenAiCompatibleChatGenerationGateway(
+                properties("http://127.0.0.1:1", "chat-model", null), objectMapper, client, Duration.ofSeconds(1));
+
+        assertSafeFailure(gateway, "CHAT_PROTOCOL_ERROR", "chat response is incompatible",
+                "private protocol details");
+        assertThat(calls).hasSize(1);
     }
 
     @Test

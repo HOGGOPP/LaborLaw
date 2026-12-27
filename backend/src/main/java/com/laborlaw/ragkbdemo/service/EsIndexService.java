@@ -1,26 +1,33 @@
 package com.laborlaw.ragkbdemo.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.agent.api.RequestBudget;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
 import com.laborlaw.ragkbdemo.exception.EsOperationException;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.laborlaw.ragkbdemo.rag.generation.GenerationBudgetPolicy;
 import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.io.IOException;
+import java.net.ProtocolException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -33,6 +40,7 @@ public class EsIndexService {
     private static final int CHUNK_MIN_LENGTH = 800;
     private static final int CHUNK_MAX_LENGTH = 1200;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
+    private static final long EMBEDDING_BACKOFF_MS = 500;
     private static final String EMBEDDING_PATH = "/embeddings";
     private static final String INDEX_DOC_PATH = "/_doc/";
     private static final String INDEX_EXISTS_MESSAGE = "\u7d22\u5f15\u5df2\u5b58\u5728";
@@ -123,7 +131,16 @@ public class EsIndexService {
         return toChunks(drafts);
     }
 
+    /** Legacy ingestion remains a single attempt. */
     public List<Double> embedText(String content) {
+        return requestEmbedding(content, RequestBudget.start(REQUEST_TIMEOUT));
+    }
+
+    public List<Double> embedText(String content, RequestBudget budget) {
+        return requestEmbedding(content, budget, EMBEDDING_BACKOFF_MS);
+    }
+
+    private List<Double> requestEmbedding(String content, RequestBudget budget, long... backoffMillis) {
         RagAiProperties.ModelEndpoint embedding = properties.getEmbedding();
         if (embedding == null || !StringUtils.hasText(embedding.getBaseUrl())) {
             throw new EsOperationException(503,
@@ -138,20 +155,36 @@ public class EsIndexService {
             body.put("dimensions", contentVectorDimension());
         }
 
-        HttpRequest.Builder builder = HttpRequest.newBuilder(embeddingUri())
-                .timeout(REQUEST_TIMEOUT)
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(writeJson(body), StandardCharsets.UTF_8));
-        addBearerAuth(builder, embedding);
+        HttpResponse<String> response;
+        try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(embeddingUri())
+                    .header("Content-Type", "application/json")
+                    .header("X-Request-Id", UUID.randomUUID().toString())
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body),
+                            StandardCharsets.UTF_8));
+            addBearerAuth(builder, embedding);
+            response = GenerationBudgetPolicy.send(httpClient, builder, budget, REQUEST_TIMEOUT, backoffMillis);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Embedding request was interrupted");
+        } catch (HttpTimeoutException ex) {
+            throw new IllegalStateException("Embedding request timed out");
+        } catch (ProtocolException | JsonProcessingException ex) {
+            throw new IllegalStateException("Embedding protocol error");
+        } catch (IOException ex) {
+            throw new IllegalStateException("Embedding transport error");
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Embedding endpoint or headers are invalid");
+        }
 
-        HttpResponse<String> response = send(builder.build());
         if (response.statusCode() >= 200 && response.statusCode() < 300) {
             return readEmbedding(response.body());
         }
         if (response.statusCode() == 401 || response.statusCode() == 403) {
-            throw new EsOperationException(503, "Embedding\u8ba4\u8bc1\u5931\u8d25\uff0c\u8bf7\u68c0\u67e5RAG_AI_EMBEDDING_API_KEY");
+            throw new EsOperationException(503, "Embedding\u8ba4\u8bc1\u5931\u8d25 (HTTP " + response.statusCode()
+                    + ")\uff0c\u8bf7\u68c0\u67e5RAG_AI_EMBEDDING_API_KEY");
         }
-        throw new EsOperationException(503, "Embedding\u751f\u6210\u5931\u8d25\uff1a" + brief(response.body()));
+        throw new EsOperationException(503, "Embedding request failed (HTTP " + response.statusCode() + ")");
     }
 
     public String indexDocument(String indexName, String documentId, Map<String, Object> document) {
@@ -357,14 +390,20 @@ public class EsIndexService {
     }
 
     private List<Double> readEmbedding(String body) {
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(body);
+        } catch (JsonProcessingException | IllegalArgumentException ex) {
+            // Jackson diagnostics may quote tokens from the provider response.
+            throw new IllegalStateException("Failed to parse embedding response");
+        }
         try {
             List<Double> vector = new ArrayList<>();
-            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(body);
-            com.fasterxml.jackson.databind.JsonNode embeddings = root.path("data").path(0).path("embedding");
+            JsonNode embeddings = root.path("data").path(0).path("embedding");
             if (!embeddings.isArray()) {
                 throw new IllegalArgumentException("embedding must be an array");
             }
-            for (com.fasterxml.jackson.databind.JsonNode node : embeddings) {
+            for (JsonNode node : embeddings) {
                 if (!node.isNumber()) {
                     throw new IllegalArgumentException(
                             "embedding values must be numeric");
@@ -381,7 +420,7 @@ public class EsIndexService {
                         "embedding dimension does not match the configured dimension");
             }
             return List.copyOf(vector);
-        } catch (Exception ex) {
+        } catch (IllegalArgumentException ex) {
             throw new IllegalStateException("Failed to parse embedding response", ex);
         }
     }

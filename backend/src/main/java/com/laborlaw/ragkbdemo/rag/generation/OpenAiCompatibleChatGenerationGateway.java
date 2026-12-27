@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.laborlaw.ragkbdemo.agent.api.RequestBudget;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,11 +13,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.io.IOException;
+import java.net.ProtocolException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.io.IOException;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -68,6 +70,11 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
 
     @Override
     public ChatGenerationResponse generate(ChatGenerationRequest request) {
+        return generate(request, RequestBudget.start(TOTAL_BUDGET));
+    }
+
+    @Override
+    public ChatGenerationResponse generate(ChatGenerationRequest request, RequestBudget budget) {
         RagAiProperties.ModelEndpoint chat = properties.getChat();
         if (chat == null
                 || !StringUtils.hasText(chat.getBaseUrl())
@@ -77,37 +84,8 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
         }
 
         URI endpoint = endpoint(chat.getBaseUrl());
-        long deadline = System.nanoTime() + TOTAL_BUDGET.toNanos();
-        for (int attempt = 0; ; attempt++) {
-            long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) throw new ChatGenerationException(TIMEOUT_ERROR, "chat service timed out");
-            try {
-                return sendOnce(request, chat, endpoint,
-                        Duration.ofNanos(Math.min(timeout.toNanos(), remaining)), attempt + 1);
-            } catch (ChatGenerationException failure) {
-                boolean transientFailure = switch (failure.getDiagnosticCode()) {
-                    case "CHAT_UNAVAILABLE", "CHAT_RATE_LIMITED", TIMEOUT_ERROR -> true;
-                    default -> false;
-                };
-                if (!transientFailure || attempt >= BACKOFF_MS.length || Thread.currentThread().isInterrupted()
-                        || deadline - System.nanoTime() <= Duration.ofMillis(BACKOFF_MS[attempt]).toNanos()) {
-                    throw failure;
-                }
-                try {
-                    Thread.sleep(BACKOFF_MS[attempt]);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new ChatGenerationException(TIMEOUT_ERROR, "chat request was interrupted");
-                }
-            }
-        }
-    }
-
-    private ChatGenerationResponse sendOnce(ChatGenerationRequest request, RagAiProperties.ModelEndpoint chat,
-                                            URI endpoint, Duration attemptTimeout, int attempt) {
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
-                    .timeout(attemptTimeout)
                     .header("Content-Type", "application/json")
                     .header("X-Request-Id", request.requestId())
                     .POST(HttpRequest.BodyPublishers.ofString(
@@ -116,41 +94,38 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
                 builder.header("Authorization", "Bearer " + chat.getApiKey().trim());
             }
 
-            HttpResponse<String> response = httpClient.send(
-                    builder.build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = GenerationBudgetPolicy.send(httpClient, builder, budget, timeout, BACKOFF_MS);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                LOG.warn("chat attempt={} httpStatus={} diagnostic={}", attempt, response.statusCode(),
-                        statusDiagnostic(response.statusCode()));
+                String diagnostic = statusDiagnostic(response.statusCode());
+                LOG.warn("chat httpStatus={} diagnostic={}", response.statusCode(), diagnostic);
                 throw new ChatGenerationException(
-                        statusDiagnostic(response.statusCode()), "chat service returned a non-success status");
+                        diagnostic, "chat service returned a non-success status");
             }
             return parse(response.body());
         } catch (ChatGenerationException ex) {
             throw ex;
         } catch (HttpTimeoutException ex) {
-            LOG.warn("chat attempt={} diagnostic=CHAT_TIMEOUT", attempt);
+            LOG.warn("chat diagnostic=CHAT_TIMEOUT");
             throw new ChatGenerationException(
                     TIMEOUT_ERROR, "chat service timed out");
-        } catch (JsonProcessingException ex) {
-            throw new ChatGenerationException(PROTOCOL_ERROR, "chat response is incompatible");
+        } catch (JsonProcessingException | ProtocolException ex) {
+            throw protocolError();
         } catch (IOException ex) {
-            LOG.warn("chat attempt={} diagnostic=CHAT_UNAVAILABLE type={}", attempt, ex.getClass().getSimpleName());
+            LOG.warn("chat diagnostic=CHAT_UNAVAILABLE type={}", ex.getClass().getSimpleName());
             throw new ChatGenerationException("CHAT_UNAVAILABLE", "chat service is unavailable");
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new ChatGenerationException(
                     TIMEOUT_ERROR, "chat request was interrupted");
-        } catch (Exception ignored) {
-            throw new ChatGenerationException(
-                    PROTOCOL_ERROR, "chat response is incompatible");
+        } catch (RuntimeException ignored) {
+            throw protocolError();
         }
     }
 
     private String buildBody(
             RagAiProperties.ModelEndpoint chat,
             ChatGenerationRequest request
-    ) throws Exception {
+    ) throws JsonProcessingException {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", chat.getModel().trim());
         root.put("stream", false);
@@ -252,7 +227,7 @@ public class OpenAiCompatibleChatGenerationGateway implements ChatGenerationGate
 
     private String statusDiagnostic(int status) {
         if (status == 429) return "CHAT_RATE_LIMITED";
-        if (status == 408 || status >= 500) return "CHAT_UNAVAILABLE";
+        if (GenerationBudgetPolicy.isTransientStatus(status)) return "CHAT_UNAVAILABLE";
         return PROTOCOL_ERROR;
     }
 

@@ -1,11 +1,13 @@
 package com.laborlaw.ragkbdemo.rag.retrieval;
 
+import com.laborlaw.ragkbdemo.agent.api.RequestBudget;
 import com.laborlaw.ragkbdemo.exception.EsOperationException;
 import com.laborlaw.ragkbdemo.service.EsIndexService;
 import com.laborlaw.ragkbdemo.support.EmbeddingVectorValidator;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 @Component
 public class ExistingEmbeddingGateway implements EmbeddingGateway {
@@ -17,8 +19,17 @@ public class ExistingEmbeddingGateway implements EmbeddingGateway {
 
     @Override
     public List<Double> embed(String question) {
+        return validatedEmbedding(() -> esIndexService.embedText(question));
+    }
+
+    @Override
+    public List<Double> embed(String question, RequestBudget budget) {
+        return validatedEmbedding(() -> esIndexService.embedText(question, budget));
+    }
+
+    private List<Double> validatedEmbedding(Supplier<List<Double>> load) {
         try {
-            List<Double> vector = esIndexService.embedText(question);
+            List<Double> vector = load.get();
             int expected = expectedDimension();
             if (!EmbeddingVectorValidator.hasExpectedDimension(vector, expected)) {
                 throw new RagRetrievalException(
