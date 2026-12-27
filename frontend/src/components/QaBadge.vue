@@ -1,5 +1,5 @@
 <script setup>
-defineProps({ status: String, hasCitations: Boolean })
+defineProps({ status: String, hasCitations: Boolean, partial: Boolean })
 const labels = {
   GENERATING: '生成中',
   INSUFFICIENT: '依据不足 · 已拦截',
@@ -10,7 +10,14 @@ const labels = {
 </script>
 
 <template>
-  <span class="qa-badge" :data-status="status">
-    {{ status === 'COMPLETED' && hasCitations ? '已完成 · 已核验依据' : (labels[status] || '未知状态') }}
+  <span class="qa-badge" :data-status="status"
+        :data-partial="status === 'COMPLETED' && partial ? 'true' : undefined">
+    {{
+      status === 'COMPLETED' && partial
+        ? '部分已核验 / 待补充'
+        : status === 'COMPLETED' && hasCitations
+          ? '已完成 · 已核验依据'
+          : (labels[status] || '未知状态')
+    }}
   </span>
 </template>

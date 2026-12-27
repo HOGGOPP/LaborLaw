@@ -497,4 +497,52 @@ describe('QaHistoryView', () => {
       .toContain('历史记录加载失败')
     expect(loadQaSession()).toEqual({ sessionId: SESSION_ID, sessionToken: TOKEN })
   })
+
+  it('shows agent trace summary read-only in history without rendering param form', async () => {
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockResolvedValue({
+      records: [{
+        ...historyRow,
+        agent_trace: {
+          version: 1,
+          route: 'FAST_PATH',
+          partial: true,
+          steps: [
+            { type: 'RETRIEVE', item_id: 'i1', hit_count: 2, elapsed_ms: 9 }
+          ],
+          items: [
+            { item_id: 'i1', status: 'ANSWERED', citation_nos: [1] },
+            { item_id: 'i2', status: 'MISSING_PARAMS', citation_nos: [] }
+          ],
+          missing_params: [{
+            item_id: 'i2',
+            tool: 'calc_double_wage',
+            key: 'unpaid_months',
+            type: 'integer',
+            label: '差额月数',
+            required: true,
+            format: 'months',
+            constraints: { min: 1, max: 11 }
+          }]
+        }
+      }],
+      total: 1,
+      current: 1,
+      size: 10,
+      pages: 1
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="qa-history-item"] .qa-badge').text()).toBe('部分已核验 / 待补充')
+    expect(wrapper.get('[data-testid="qa-history-item"] details').element.open).toBe(false)
+    const trace = wrapper.get('[data-testid="qa-agent-trace"]')
+    expect(trace.text()).toContain('直达')
+    expect(trace.text()).toContain('命中 2 条')
+    expect(trace.text()).toContain('待补参 1 项（历史记录只读）')
+    expect(wrapper.find('[data-testid="qa-param-form"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="qa-history-item"] form').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="qa-history-item"] input').exists()).toBe(false)
+  })
 })

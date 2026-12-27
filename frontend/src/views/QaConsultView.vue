@@ -4,6 +4,7 @@ import { ArrowRight, Coin, DocumentChecked, FirstAidKit, Loading, Lock, Position
 import LegalEngraving from '../components/LegalEngraving.vue'
 import QaOpinion from '../components/QaOpinion.vue'
 import QaBadge from '../components/QaBadge.vue'
+import QaParamForm from '../components/QaParamForm.vue'
 import { useQaConversation } from '../qa/useQaConversation'
 
 defineEmits(['open-history'])
@@ -33,6 +34,19 @@ const canSubmit = computed(() => (
 const authExpired = computed(() => [401, 403].includes(
   state.error?.response?.status ?? state.error?.responseStatus
 ))
+const previousResults = computed(() => (
+  Array.isArray(state.previousResults) ? state.previousResults : []
+))
+const missingParams = computed(() => {
+  const result = state.result
+  if (!result || !['COMPLETED', 'INSUFFICIENT'].includes(result.status)) return []
+  const trace = result.agent_trace
+  if (!trace || typeof trace !== 'object' || trace.version !== 1) return []
+  return Array.isArray(trace.missing_params) ? trace.missing_params : []
+})
+const showParamForm = computed(() => (
+  Boolean(state.result?.answerId) && missingParams.value.length > 0 && !isWorking.value
+))
 const input = ref()
 const examples = [
   { icon: FirstAidKit, text: '工伤认定申请时限及所需材料' },
@@ -48,6 +62,11 @@ function fillQuestion(text) {
 function submitQuestion(event) {
   if (!canSubmit.value || event?.isComposing) return
   conversation.submit(trimmedQuestion.value)
+}
+
+function submitMissingParams(payload) {
+  if (isWorking.value || !conversation.submitContinuation) return
+  conversation.submitContinuation(payload)
 }
 
 function recoverFailure() {
@@ -142,7 +161,28 @@ defineExpose({ startNewSession })
       </el-button>
     </section>
 
-    <QaOpinion v-else-if="state.result" :result="state.result"
-               :question="state.question !== trimmedQuestion ? state.question : ''" />
+    <template v-else-if="state.result">
+      <QaOpinion :result="state.result"
+                 :question="state.question !== trimmedQuestion ? state.question : ''" />
+      <QaParamForm
+        v-if="showParamForm"
+        :parent-answer-id="state.result.answerId"
+        :missing-params="missingParams"
+        :confirmed-counts="state.confirmedCounts || {}"
+        :disabled="isWorking"
+        @submit-params="submitMissingParams"
+      />
+    </template>
+
+    <section v-if="previousResults.length" class="qa-previous-results" data-testid="qa-previous-results"
+             aria-label="上一轮问答记录">
+      <h3 class="qa-previous-heading">上一轮问答记录</h3>
+      <QaOpinion
+        v-for="(entry, index) in previousResults"
+        :key="entry.result?.answerId || index"
+        :result="entry.result"
+        :question="entry.question"
+      />
+    </section>
   </section>
 </template>

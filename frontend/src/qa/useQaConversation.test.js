@@ -350,4 +350,186 @@ describe('useQaConversation', () => {
     expect(sessionStorage.getItem('admin-token')).toBe('keep')
     expect(conversation.state).toMatchObject({ phase: 'idle', question: '', request: null, result: null, error: null })
   })
+
+  it('accumulates continuation params in memory only and preserves previous answers', async () => {
+    const answer2 = '01K20000000000000000000000'
+    const answer3 = '01K30000000000000000000000'
+    const firstResult = {
+      status: 'COMPLETED',
+      sessionId: SESSION_ID,
+      sessionToken: TOKEN,
+      answerId: ANSWER_ID,
+      answer: completedAnswer(),
+      citations: [],
+      agent_trace: {
+        version: 1,
+        route: 'AGENT',
+        partial: true,
+        steps: [],
+        items: [{ item_id: 'i2', status: 'MISSING_PARAMS', citation_nos: [] }],
+        missing_params: [{
+          item_id: 'i2', tool: 'calc_double_wage', key: 'monthly_wage',
+          type: 'decimal', label: '月工资', required: true, format: 'money',
+          constraints: { min: 0, scale: 2 }
+        }]
+      }
+    }
+    const secondResult = {
+      status: 'COMPLETED',
+      sessionId: SESSION_ID,
+      answerId: answer2,
+      answer: completedAnswer(),
+      citations: [],
+      agent_trace: {
+        version: 1,
+        route: 'AGENT',
+        partial: true,
+        steps: [],
+        items: [{ item_id: 'i2', status: 'MISSING_PARAMS', citation_nos: [] }],
+        missing_params: [{
+          item_id: 'i2', tool: 'calc_double_wage', key: 'unpaid_months',
+          type: 'integer', label: '差额月数', required: true, format: 'months',
+          constraints: { min: 1, max: 11 }
+        }]
+      }
+    }
+    const thirdResult = {
+      status: 'COMPLETED',
+      sessionId: SESSION_ID,
+      answerId: answer3,
+      answer: { conclusionSummary: '二倍工资差额已计算完成。' },
+      citations: []
+    }
+    const api = {
+      askQuestion: vi.fn()
+        .mockResolvedValueOnce(firstResult)
+        .mockResolvedValueOnce(secondResult)
+        .mockResolvedValueOnce(thirdResult)
+    }
+    const store = makeStore()
+    const conversation = makeConversation(api, store)
+
+    await conversation.submit('未签劳动合同能要多少二倍工资？')
+    await conversation.submitContinuation({
+      parentAnswerId: ANSWER_ID,
+      itemId: 'i2',
+      params: { monthly_wage: '8500.50' }
+    })
+    await conversation.submitContinuation({
+      parentAnswerId: answer2,
+      itemId: 'i2',
+      params: { unpaid_months: '3' }
+    })
+
+    expect(api.askQuestion.mock.calls.map(call => call[0].clientRequestId)).toEqual([
+      'browser-request-1',
+      'browser-request-2',
+      'browser-request-3'
+    ])
+    expect(api.askQuestion.mock.calls[1][0].continuation).toEqual({
+      parentAnswerId: ANSWER_ID,
+      itemId: 'i2',
+      params: { monthly_wage: '8500.50' }
+    })
+    expect(api.askQuestion.mock.calls[2][0].continuation).toEqual({
+      parentAnswerId: answer2,
+      itemId: 'i2',
+      params: { monthly_wage: '8500.50', unpaid_months: '3' }
+    })
+    expect(api.askQuestion.mock.calls[1][0].question).not.toContain('8500.50')
+    expect(api.askQuestion.mock.calls[2][0].question).not.toContain('8500.50')
+    expect(api.askQuestion.mock.calls[2][0].question).not.toContain('3')
+    expect(conversation.state.previousResults.map(entry => entry.result.answerId)).toEqual([ANSWER_ID, answer2])
+    expect(conversation.state.result.answerId).toBe(answer3)
+    expect(conversation.state.confirmedCounts).toEqual({ i2: 2 })
+    expect(JSON.stringify(sessionStorage)).not.toContain('8500.50')
+    expect(JSON.stringify(localStorage)).not.toContain('8500.50')
+
+    // Switching sessions clears in-memory confirmed parameters.
+    conversation.newSession()
+    expect(conversation.state.confirmedCounts).toEqual({})
+    expect(conversation.state.previousResults).toEqual([])
+    const fourthApi = {
+      askQuestion: vi.fn().mockResolvedValue({
+        status: 'COMPLETED', sessionId: '01KNEW00000000000000000000',
+        answerId: ANSWER_ID, answer: completedAnswer(), citations: []
+      })
+    }
+    api.askQuestion.mockImplementationOnce(fourthApi.askQuestion)
+    await conversation.submitContinuation({
+      parentAnswerId: ANSWER_ID,
+      itemId: 'i2',
+      params: { unpaid_months: '2' }
+    })
+    expect(api.askQuestion.mock.calls[3][0].continuation.params).toEqual({ unpaid_months: '2' })
+  })
+
+  it('preserves continuation payload when retrying a failed continuation', async () => {
+    const api = {
+      askQuestion: vi.fn()
+        .mockResolvedValueOnce({
+          status: 'COMPLETED', sessionId: SESSION_ID, sessionToken: TOKEN,
+          answerId: ANSWER_ID, answer: completedAnswer(), citations: []
+        })
+        .mockRejectedValueOnce({
+          response: {
+            status: 503,
+            data: {
+              data: {
+                status: 'FAILED',
+                diagnosticCode: 'CHAT_TIMEOUT',
+                sessionId: SESSION_ID,
+                answerId: '01K20000000000000000000000'
+              }
+            }
+          }
+        })
+        .mockResolvedValueOnce({
+          status: 'COMPLETED', sessionId: SESSION_ID,
+          answerId: '01K30000000000000000000000', answer: completedAnswer(), citations: []
+        })
+    }
+    const conversation = makeConversation(api, makeStore())
+
+    await conversation.submit('二倍工资怎么算？')
+    await conversation.submitContinuation({
+      parentAnswerId: ANSWER_ID,
+      itemId: 'i2',
+      params: { unpaid_months: '3' }
+    })
+    await conversation.retry()
+
+    expect(api.askQuestion.mock.calls[2][0].clientRequestId)
+      .not.toBe(api.askQuestion.mock.calls[1][0].clientRequestId)
+    expect(api.askQuestion.mock.calls[2][0].continuation).toEqual({
+      parentAnswerId: ANSWER_ID,
+      itemId: 'i2',
+      params: { unpaid_months: '3' }
+    })
+    expect(conversation.state.previousResults).toHaveLength(1)
+    expect(conversation.state.phase).toBe('completed')
+  })
+
+  it('clears confirmed params on 401/403 session expiration', async () => {
+    const api = {
+      askQuestion: vi.fn()
+        .mockResolvedValueOnce({
+          status: 'COMPLETED', sessionId: SESSION_ID, sessionToken: TOKEN,
+          answerId: ANSWER_ID, answer: completedAnswer(), citations: []
+        })
+        .mockRejectedValueOnce({ response: { status: 403 } })
+    }
+    const store = makeStore()
+    const conversation = makeConversation(api, store)
+
+    await conversation.submit('二倍工资怎么算？')
+    await conversation.submitContinuation({
+      parentAnswerId: ANSWER_ID,
+      itemId: 'i2',
+      params: { monthly_wage: '7000' }
+    })
+
+    expect(store.clearQaSession).toHaveBeenCalledTimes(1)
+    expect(conversation.state.confirmedCounts).toEqual({})
+  })
 })

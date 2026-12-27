@@ -68,6 +68,106 @@ const traceRows = computed(() => citations.value.map(citation => [
   ['片段 ID', citation.chunkRefId],
   ['相关度', formatRelevance(citation.relevanceScore)]
 ].filter(([, value]) => value != null && value !== '')).filter(row => row.some(([label]) => label !== '引用')))
+
+const SAFE_ITEM_ID = /^(?:i|q|item[-_]?)[1-9][0-9]{0,2}$/
+const ROUTE_LABELS = {
+  FAST_PATH: '直达',
+  AGENT: '智能规划'
+}
+const STEP_LABELS = {
+  ROUTE: '路由',
+  PLAN: '规划',
+  RETRIEVE: '检索',
+  TOOL: '工具',
+  VERIFY: '核验',
+  GENERATE: '生成',
+  FALLBACK: '回退'
+}
+const TOOL_LABELS = {
+  calc_double_wage: '二倍工资差额计算',
+  calc_severance: '经济补偿金计算',
+  calc_deadline: '法定时限计算'
+}
+const ITEM_STATUS_LABELS = {
+  ANSWERED: '已回答',
+  MISSING_PARAMS: '待补参',
+  INSUFFICIENT: '依据不足',
+  REFUSED: '已拒答',
+  FAILED: '核验失败'
+}
+
+function safeItemId(value) {
+  return typeof value === 'string' && SAFE_ITEM_ID.test(value) ? value : null
+}
+
+function formatElapsed(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? `${Math.round(value)} ms`
+    : null
+}
+
+const publicCitationNos = computed(() => new Set(
+  citations.value
+    .map(item => item.citationNo)
+    .filter(no => Number.isInteger(no) && no > 0)
+))
+
+// 仅接受契约版本 1 的公开轨迹投影，缺失或未知版本自动降级。
+const agentTrace = computed(() => {
+  const raw = props.result?.agent_trace
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.version !== 1) return null
+
+  const routeLabel = ROUTE_LABELS[raw.route] || null
+  const steps = Array.isArray(raw.steps)
+    ? raw.steps.map(step => {
+        if (!step || typeof step !== 'object' || !STEP_LABELS[step.type]) return null
+        const toolName = Object.prototype.hasOwnProperty.call(TOOL_LABELS, step.tool) ? step.tool : null
+        const hitCount = step.type === 'RETRIEVE' && Number.isInteger(step.hit_count) && step.hit_count >= 0
+          ? step.hit_count
+          : null
+        return {
+          type: step.type,
+          label: STEP_LABELS[step.type],
+          itemId: safeItemId(step.item_id),
+          toolName,
+          toolLabel: toolName ? TOOL_LABELS[toolName] : null,
+          hitCount,
+          elapsedText: formatElapsed(step.elapsed_ms)
+        }
+      }).filter(Boolean)
+    : []
+
+  const items = Array.isArray(raw.items)
+    ? raw.items.map(item => {
+        if (!item || typeof item !== 'object' || !ITEM_STATUS_LABELS[item.status]) return null
+        const itemId = safeItemId(item.item_id)
+        if (!itemId) return null
+        const citationNos = Array.isArray(item.citation_nos)
+          ? item.citation_nos.filter(no => Number.isInteger(no) && no > 0 && publicCitationNos.value.has(no))
+          : []
+        return {
+          itemId,
+          status: item.status,
+          statusLabel: ITEM_STATUS_LABELS[item.status],
+          citationNos
+        }
+      }).filter(Boolean)
+    : []
+
+  const missingCount = Array.isArray(raw.missing_params) ? raw.missing_params.length : 0
+  if (!routeLabel && !steps.length && !items.length && !missingCount && raw.partial !== true) return null
+
+  return {
+    route: raw.route,
+    routeLabel,
+    partial: raw.partial === true,
+    steps,
+    items,
+    missingCount
+  }
+})
+
+const isPartial = computed(() => props.result.status === 'COMPLETED' && agentTrace.value?.partial === true)
 </script>
 
 <template>
@@ -75,7 +175,7 @@ const traceRows = computed(() => citations.value.map(citation => [
            :data-testid="history ? 'qa-history-item' : 'qa-answer'">
     <header class="opinion-heading" :role="history ? undefined : 'status'">
       <h3>{{ history ? question : '法律咨询意见单' }}</h3>
-      <QaBadge :status="result.status" :has-citations="!!citations.length" />
+      <QaBadge :status="result.status" :has-citations="!!citations.length" :partial="isPartial" />
     </header>
     <slot />
     <p v-if="!history && question" class="asked-question">{{ question }}</p>
@@ -142,6 +242,40 @@ const traceRows = computed(() => citations.value.map(citation => [
       <div v-for="(row, index) in traceRows" :key="index" class="trace-tags">
         <code v-for="[label, value] in row" :key="label">{{ label }} {{ value }}</code>
       </div>
+      <section v-if="agentTrace" class="agent-trace" data-testid="qa-agent-trace" aria-label="执行轨迹">
+        <div v-if="agentTrace.routeLabel || agentTrace.partial || (history && agentTrace.missingCount > 0)" class="trace-row">
+          <span class="trace-label">路由模式</span>
+          <span v-if="agentTrace.routeLabel" class="trace-route-tag" :data-route="agentTrace.route">{{ agentTrace.routeLabel }}</span>
+          <span v-if="agentTrace.partial" class="trace-partial-tag">部分已核验</span>
+          <span v-if="history && agentTrace.missingCount > 0" class="trace-hint">
+            待补参 {{ agentTrace.missingCount }} 项（历史记录只读）
+          </span>
+        </div>
+        <div v-if="agentTrace.steps.length" class="trace-row">
+          <span class="trace-label">执行步骤</span>
+          <ol class="trace-steps">
+            <li v-for="(step, index) in agentTrace.steps" :key="index" :data-step-type="step.type">
+              <strong>{{ step.label }}</strong>
+              <span v-if="step.itemId" class="trace-item-id">{{ step.itemId }}</span>
+              <span v-if="step.hitCount != null">命中 {{ step.hitCount }} 条</span>
+              <span v-if="step.toolLabel">{{ step.toolLabel }} <code class="trace-tool-code">{{ step.toolName }}</code></span>
+              <span v-if="step.elapsedText" class="trace-elapsed">{{ step.elapsedText }}</span>
+            </li>
+          </ol>
+        </div>
+        <div v-if="agentTrace.items.length" class="trace-row">
+          <span class="trace-label">分项核验</span>
+          <ul class="trace-items">
+            <li v-for="item in agentTrace.items" :key="item.itemId" :data-item-status="item.status">
+              <span class="trace-item-id">{{ item.itemId }}</span>
+              <span class="trace-item-status" :data-item-status="item.status">{{ item.statusLabel }}</span>
+              <span v-if="item.citationNos.length" class="trace-item-cites">
+                依据 {{ item.citationNos.map(no => `[${no}]`).join(' ') }}
+              </span>
+            </li>
+          </ul>
+        </div>
+      </section>
     </details>
   </article>
 </template>
