@@ -19,7 +19,8 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
             "(?:最高人民法院关于审理劳动争议案件适用法律问题的解释\\(二\\)|劳动争议司法解释(?:\\(二\\)|资料二))";
     private static final String DURATION = "(?:约定)?[为是:]?([1-9][0-9]{0,2}|[一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九])(个?月|年)";
     private static final Pattern PROBATION = Pattern.compile(
-            "(?:(?:本)?(?:劳动)?合同(?:期限|期)" + DURATION + "[,;。]?"
+            "(?:第[0-9一二三四五六七八九十百零〇]{1,6}条)?"
+                    + "(?:(?:本)?(?:劳动)?合同(?:期限|期)" + DURATION + "[,;。]?"
                     + "|((?:本合同为)?无固定期限劳动合同)[,;。]?)?"
                     + "(?:双方约定|其中)?试用期(?:期限|时长)?" + DURATION + "[。.;]?");
     private static final Pattern NON_COMPETE = Pattern.compile(

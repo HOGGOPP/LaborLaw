@@ -132,15 +132,13 @@ class VerifyCorpusPs1Tests(unittest.TestCase):
         summary = json.loads(res.stdout.strip())
         pending_lines = summary['PendingMessages']
         self.assertEqual(46, summary['Cases'])
-        # 46 verified labels: 45 v1 labels - 3 superseded v5 labels (S11/M01) + 4 v2 long-query IDs (V2-L01: 19,20; V2-L03: 47,87) = 46
-        self.assertEqual(46, summary['Labels'])
-        # Superseded v5 labels: S11(312), M01(314, 315) => 3
-        self.assertEqual(3, summary['SupersededLabels'])
-        # Empty pending labels: V2-I01(1), V2-I02(1), V2-I03(1), V2-L02(2) => 5
-        self.assertEqual(8, summary['PendingLabels'])
-        self.assertEqual(8, len(pending_lines))
-        self.assertTrue(any('S11' in ln and '312' in ln and 'id=902,ver=9' in ln for ln in pending_lines))
-        self.assertTrue(any('V2-I01' in ln and 'id=901,ver=9' in ln for ln in pending_lines))
+        # 54 verified labels in the post-82e59ce v2 dataset.
+        self.assertEqual(54, summary['Labels'])
+        # Post-82e59ce v2 dataset is VERIFIED with real v9 chunk IDs (no superseded/pending labels left).
+        self.assertEqual(0, summary['SupersededLabels'])
+        self.assertEqual(0, summary['PendingLabels'])
+        self.assertEqual(0, len(pending_lines))
+        self.assertEqual('VERIFIED', summary['MappingStatus'])
 
         # Active v1 chunk (e.g., S01 id=19, document_version_id=1 still active in v2) missing MUST still fail!
         v2_missing_19 = [d for d in v2_docs if d['chunk_ref_id'] != 19]
@@ -208,11 +206,11 @@ class SyncV2AnchorsTests(unittest.TestCase):
         self.assertEqual([], report['missing'])
         self.assertEqual([], report['ambiguous'])
         by_id = {c['id']: c for c in updated['cases']}
-        self.assertEqual([902], by_id['S11']['expectedChunkIds'])
+        self.assertEqual([549], by_id['S11']['expectedChunkIds'])
         self.assertEqual(9, by_id['S11']['expectedArticles'][0]['documentVersionId'])
         self.assertEqual([312], by_id['S11']['v1ReferenceChunkIds'])
-        self.assertEqual([903, 904], by_id['M01']['expectedChunkIds'])
-        self.assertEqual([901], by_id['V2-I01']['expectedChunkIds'])
+        self.assertEqual([551, 552], by_id['M01']['expectedChunkIds'])
+        self.assertEqual([548], by_id['V2-I01']['expectedChunkIds'])
         self.assertFalse(by_id['V2-I01']['chunkIdPending'])
         self.assertFalse(by_id['V2-L01']['chunkIdPending'])
         self.assertEqual([19, 20], by_id['V2-L01']['expectedChunkIds'])

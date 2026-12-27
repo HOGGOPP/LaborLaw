@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
@@ -495,10 +495,13 @@ try {
     [Environment]::SetEnvironmentVariable(
         'RAG_AI_ELASTICSEARCH_URL', 'http://127.0.0.1:9200', 'Process')
     [Environment]::SetEnvironmentVariable(
+        'RAG_AI_KNOWLEDGE_INDEX', 'legal_knowledge_index_v2', 'Process')
+    Assert-LocalElasticsearchTarget
+    [Environment]::SetEnvironmentVariable(
         'RAG_AI_KNOWLEDGE_INDEX', 'other_index', 'Process')
     Assert-ThrowsLike -Action {
         Assert-LocalElasticsearchTarget
-    } -ExpectedMessage 'RAG_AI_KNOWLEDGE_INDEX must be legal_knowledge_index_v1.' `
+    } -ExpectedMessage 'RAG_AI_KNOWLEDGE_INDEX must be legal_knowledge_index_v1 or legal_knowledge_index_v2.' `
         -FailureMessage 'Accepted an unsafe local knowledge index.'
 } finally {
     foreach ($name in $localTargetEnvironmentNames) {
@@ -1337,6 +1340,7 @@ $frontendEnvironmentNames = @(
     'VITE_LOCAL_STACK_SECRET',
     'VITE_API_BASE_URL',
     'VITE_ADMIN_API_TOKEN',
+    'VITE_CONTRACT_REVIEW_ENABLED',
     'LOCAL_STACK_CONTRACT_UNRELATED',
     'DB_CREATED_DURING_TEST',
     'VITE_CREATED_DURING_TEST'
@@ -1363,6 +1367,8 @@ try {
     [Environment]::SetEnvironmentVariable(
         'VITE_ADMIN_API_TOKEN', 'allowed-vite-token', 'Process')
     [Environment]::SetEnvironmentVariable(
+        'VITE_CONTRACT_REVIEW_ENABLED', 'true', 'Process')
+    [Environment]::SetEnvironmentVariable(
         'LOCAL_STACK_CONTRACT_UNRELATED', 'unrelated-value', 'Process')
     [Environment]::SetEnvironmentVariable(
         'DB_CREATED_DURING_TEST', $null, 'Process')
@@ -1385,6 +1391,8 @@ try {
             'VITE_API_BASE_URL', 'mutated-allowed-value', 'Process')
         [Environment]::SetEnvironmentVariable(
             'VITE_ADMIN_API_TOKEN', 'mutated-allowed-token', 'Process')
+        [Environment]::SetEnvironmentVariable(
+            'VITE_CONTRACT_REVIEW_ENABLED', 'false', 'Process')
     }
 
     foreach ($name in @(
@@ -1407,7 +1415,9 @@ try {
     if ($script:frontendObservedEnvironment.VITE_API_BASE_URL -ne
         'http://allowed-api' -or
         $script:frontendObservedEnvironment.VITE_ADMIN_API_TOKEN -ne
-        'allowed-vite-token') {
+        'allowed-vite-token' -or
+        $script:frontendObservedEnvironment.VITE_CONTRACT_REVIEW_ENABLED -ne
+        'true') {
         throw 'Frontend lost an explicitly allowlisted VITE value.'
     }
     if ($script:frontendObservedEnvironment.LOCAL_STACK_CONTRACT_UNRELATED -ne
@@ -1417,7 +1427,9 @@ try {
     if ([Environment]::GetEnvironmentVariable(
         'VITE_API_BASE_URL', 'Process') -ne 'http://allowed-api' -or
         [Environment]::GetEnvironmentVariable(
-        'VITE_ADMIN_API_TOKEN', 'Process') -ne 'allowed-vite-token') {
+        'VITE_ADMIN_API_TOKEN', 'Process') -ne 'allowed-vite-token' -or
+        [Environment]::GetEnvironmentVariable(
+        'VITE_CONTRACT_REVIEW_ENABLED', 'Process') -ne 'true') {
         throw 'Frontend allowlisted environment values were not restored exactly.'
     }
     foreach ($name in @('DB_CREATED_DURING_TEST', 'VITE_CREATED_DURING_TEST')) {

@@ -280,6 +280,21 @@ class DefaultContractRiskReviewerTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"第一条 合同期限两年，试用期为六个月。", "第二条 试用期为六个月。", "第3条 试用期6个月。"})
+    void allowsArticleNumberPrefixOnProbationClauseWithoutWeakeningGuards(String text) {
+        var issue = review(clause(1, PROBATION, text)).issues().get(0);
+        assertThat(issue.verificationStatus()).isEqualTo(VERIFIED);
+        assertThat(issue.level()).isEqualTo(HIGH);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"第一条 原试用期为六个月，现已撤销。", "第一条 试用期不得超过六个月。", "第一条 本合同期限为三年，试用期为六个月。"})
+    void articleNumberPrefixStillRejectsNegatedOrContradictoryProbationClause(String text) {
+        model = req -> { throw new AssertionError("ambiguous or negated facts"); };
+        pending(review(clause(1, PROBATION, text)).issues().get(0), INSUFFICIENT_EVIDENCE);
+    }
+
+    @ParameterizedTest
     @CsvSource({
             "2,1,HIGH,劳动合同期限不满三个月的，不得约定试用期",
             "3,1,PASS,劳动合同期限三个月以上不满一年的，试用期不得超过一个月",

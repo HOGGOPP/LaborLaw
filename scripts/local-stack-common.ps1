@@ -100,9 +100,9 @@ function Assert-LocalElasticsearchTarget {
     }
     $knowledgeIndex = [Environment]::GetEnvironmentVariable(
         'RAG_AI_KNOWLEDGE_INDEX', 'Process')
-    if ($knowledgeIndex -cne 'legal_knowledge_index_v1') {
+    if (@('legal_knowledge_index_v1', 'legal_knowledge_index_v2') -cnotcontains $knowledgeIndex) {
         throw ('RAG_AI_KNOWLEDGE_INDEX must be ' +
-            'legal_knowledge_index_v1.')
+            'legal_knowledge_index_v1 or legal_knowledge_index_v2.')
     }
 }
 
@@ -350,7 +350,7 @@ function Ensure-ElasticsearchConfigFiles(
     }
 }
 function Test-IsAllowedFrontendEnvironmentName([string]$Name) {
-    return @('VITE_API_BASE_URL', 'VITE_ADMIN_API_TOKEN') -contains $Name
+    return @('VITE_API_BASE_URL', 'VITE_ADMIN_API_TOKEN', 'VITE_CONTRACT_REVIEW_ENABLED') -contains $Name
 }
 
 function Test-IsManagedFrontendEnvironmentName([string]$Name) {

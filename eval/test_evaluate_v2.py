@@ -50,7 +50,7 @@ class EvaluateV2DatasetTests(unittest.TestCase):
         v1 = load(HERE / 'labor_law_eval_v1.json')
         v2 = load_v2_dataset(V2_DATA)
         self.assertEqual('v2', v2['version'])
-        self.assertEqual('PENDING_M2E_REINDEX', v2['mappingStatus'])
+        self.assertEqual('VERIFIED', v2['mappingStatus'])
         v1_ids = {c['id'] for c in v1['cases']}
         v2_by_id = {c['id']: c for c in v2['cases']}
         self.assertTrue(v1_ids.issubset(v2_by_id.keys()))
@@ -61,7 +61,7 @@ class EvaluateV2DatasetTests(unittest.TestCase):
         articles = {a['articleNo'] for c in injury_cases for a in c['expectedArticles']}
         self.assertEqual({'第十四条', '第三十九条', '第六十二条'}, articles)
         for c in injury_cases:
-            self.assertTrue(c['chunkIdPending'])
+            self.assertFalse(c['chunkIdPending'])
             self.assertTrue(c['placeholderHint'])
 
         # 3 long queries >= 80 chars containing explicit article numbers
@@ -69,7 +69,7 @@ class EvaluateV2DatasetTests(unittest.TestCase):
         for c in long_cases:
             self.assertGreaterEqual(len(c['question']), 80, c['id'])
             self.assertRegex(c['question'], r'第[一二三四五六七八九十百0-9]+条', c['id'])
-            self.assertTrue(c['chunkIdPending'])
+            self.assertFalse(c['chunkIdPending'])
 
     def test_agent_cases_unify_two_turn_continuation_contract(self):
         data = load_agent_dataset(AGENT_DATA)
