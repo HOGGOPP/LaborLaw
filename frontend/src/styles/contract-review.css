@@ -1,0 +1,271 @@
+.contract-review {
+  container: review / inline-size;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.contract-review :is(button, .page-heading p, footer, .cr-badges, .cr-item h5),
+.cr-line, .cr-actions, .cr-samples, .cr-disclosure summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.contract-review button {
+  min-height: 36px;
+  justify-content: center;
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 600;
+}
+.contract-review button:disabled { opacity: .55; }
+.contract-review button:not(:disabled):hover { color: var(--brass); }
+.contract-review .page-heading p { margin: 0; }
+.contract-review .page-heading svg, .contract-review footer svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--brass);
+}
+.cr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 43fr) minmax(0, 57fr);
+  gap: 20px;
+  align-items: start;
+}
+.cr-line, .cr-disclosure summary { justify-content: space-between; flex-wrap: wrap; }
+.cr-meta, .cr-line, .contract-review footer, .cr-samples { color: var(--muted); font-size: 13px; }
+.cr-error { color: var(--refused); font-size: 14px; }
+.cr-input .cr-clear { color: var(--muted); font-weight: 400; }
+.cr-input .cr-clear:disabled { opacity: 1; color: var(--muted); }
+.cr-scope {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--soft);
+  padding: 4px;
+  border-radius: 10px;
+  margin: 14px 0 6px;
+}
+.cr-scope label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 2px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 14px;
+}
+.cr-scope input { margin: 0; accent-color: var(--navy); }
+.cr-scope label:has(:checked) {
+  background: var(--surface);
+  border-radius: 7px;
+  color: var(--navy);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.cr-editor {
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  margin: 16px 0 6px;
+}
+.cr-editor:focus-within, .cr-editor.is-dragging {
+  border-color: var(--navy);
+  box-shadow: 0 0 0 1px var(--navy);
+}
+.cr-editor textarea {
+  display: block;
+  width: 100%;
+  padding: 14px 16px;
+  min-height: 150px;
+  height: clamp(190px, 25vh, 340px);
+  border: 0;
+  outline: none;
+  border-radius: inherit;
+  resize: vertical;
+  line-height: 1.85;
+  background: transparent;
+}
+.cr-editor textarea::placeholder { color: var(--muted); }
+.cr-editor .cr-line { border-top: 1px solid var(--line); padding: 5px 14px; }
+.cr-editor.is-dragging { background: var(--tint); }
+.cr-editor.is-dragging > * { pointer-events: none; }
+.cr-samples { flex-wrap: wrap; margin: 18px 0; }
+.cr-samples button, .cr-actions button {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.cr-samples button:hover, .cr-actions button:hover { border-color: var(--gold-line); }
+.cr-input .cr-error { margin-top: 10px; }
+.cr-input .cr-submit {
+  background: var(--navy);
+  color: var(--surface);
+  min-height: 46px;
+  margin: 18px 0 8px;
+  width: 100%;
+  border-radius: 8px;
+  font-size: 16px;
+}
+.cr-input .cr-submit:not(:disabled):hover { background: var(--ink); color: var(--gold); }
+.cr-input .cr-submit:disabled { background: var(--tint); color: var(--muted); opacity: 1; }
+.cr-policy { text-align: center; }
+.cr-spin { animation: cr-spin 1.2s linear infinite; }
+@keyframes cr-spin { to { transform: rotate(1turn); } }
+
+/* 报告纸张与审查流程 */
+.cr-output { align-self: stretch; min-width: 0; outline: none; }
+.cr-output > .panel { border-top: 3px solid var(--gold); }
+.cr-output h3 { font: 700 21px/1.5 var(--display); }
+.cr-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.cr-empty h3, .cr-report header { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.cr-guide { margin: auto; padding: 36px 0; }
+.cr-guide h4 { font: 700 22px/1.5 var(--display); }
+.cr-guide p { margin-top: 6px; color: var(--muted); }
+.cr-guide ol, .cr-stages, .cr-clauses { list-style: none; padding: 0; }
+.cr-guide ol { margin: 30px 0 0; }
+.cr-guide li {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  column-gap: 14px;
+  position: relative;
+  color: var(--navy);
+}
+.cr-guide li + li { margin-top: 22px; }
+.cr-guide li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 40px;
+  left: 20px;
+  bottom: -22px;
+  border-left: 1px solid var(--gold-line);
+}
+.cr-guide li svg {
+  grid-row: span 2;
+  width: 40px;
+  padding: 9px;
+  border: 1px solid var(--gold-line);
+  border-radius: 50%;
+  color: var(--brass);
+  background: var(--paper);
+}
+.cr-guide span, .cr-group h4 span { color: var(--muted); font-size: 14px; font-weight: 400; }
+.contract-review footer { padding-top: 16px; border-top: 1px solid var(--line); }
+
+.cr-actions, .cr-badges { flex-wrap: wrap; }
+.cr-overview { padding-top: 18px; }
+.cr-overview p { margin-top: 10px; font-size: 16px; }
+.cr-badge {
+  display: inline-block;
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 5px;
+  font: 600 13px/1.6 var(--body);
+  color: var(--navy);
+  background: var(--tint);
+}
+.cr-badge[data-level="HIGH"] { color: var(--refused); background: var(--refused-bg); }
+.cr-badge:is([data-level="MEDIUM"], [data-level="MISSING"], [data-level="PARTIAL"]) {
+  color: var(--insufficient);
+  background: var(--insufficient-bg);
+}
+.cr-badge[data-level="PASS"] { color: var(--completed); background: var(--completed-bg); }
+.cr-badge:is([data-level="INSUFFICIENT"], [data-level="UNVERIFIED"]) {
+  color: var(--failed);
+  background: var(--failed-bg);
+}
+.cr-group { margin: 24px 0; }
+.cr-group h4 { font-size: 17px; margin-bottom: 10px; }
+.cr-group h4 span { margin-left: 5px; }
+.cr-item { padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.cr-item + .cr-item { margin-top: 12px; }
+.cr-item h5 { font-size: 16px; margin: 0; color: var(--ink); }
+.cr-item > p, .cr-source { margin-top: 8px; }
+.cr-item .cr-suggestion { color: var(--navy); }
+.cr-suggestion strong { color: var(--brass); margin-right: 8px; }
+.cr-source .cr-chip {
+  max-width: 100%;
+  border-radius: 18px;
+  padding: 6px 12px;
+  background: var(--tint);
+  font-size: 13px;
+  text-align: left;
+}
+.cr-report [aria-expanded="true"] svg:last-child, .cr-disclosure[open] summary svg { transform: rotate(180deg); }
+.cr-quote {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-left: 3px solid var(--gold);
+  background: var(--paper);
+  font-size: 14px;
+}
+.cr-quote blockquote {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.cr-disclosure { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+.cr-disclosure[open] { padding-bottom: 14px; }
+.cr-report .cr-disclosure :is(button, summary) {
+  justify-content: space-between;
+  width: 100%;
+  color: var(--navy);
+  font-weight: 600;
+  min-height: 52px;
+}
+.cr-disclosure summary::-webkit-details-marker { display: none; }
+.cr-disclosure li { margin-bottom: 12px; }
+.cr-disclosure strong { color: var(--ink); font-size: 14px; }
+.cr-stages li { border-left: 2px solid var(--gold-line); padding-left: 12px; }
+.cr-print { display: none; }
+
+@container review (max-width: 850px) {
+  .cr-layout { grid-template-columns: minmax(0, 1fr); }
+  .cr-input textarea { height: 190px; font-size: 16px; }
+  .cr-layout button { min-height: 42px; }
+}
+@container review (max-width: 480px) {
+  .cr-layout { gap: 14px; }
+  .cr-actions button { padding-inline: 8px; gap: 4px; }
+  .cr-item { padding: 12px; }
+  .cr-item h5 { font-size: 15px; }
+  .cr-guide { padding: 24px 0; }
+}
+
+@media print {
+  /* 仅在独立视图挂载时隔离打印，排除导航、其他工作区、合同原文和轨迹。 */
+  body:has(.contract-review) :not(:has(.contract-review), .contract-review, .contract-review *),
+  .contract-review .cr-screen, .contract-review button { display: none !important; }
+  body:has(.contract-review), body :has(.contract-review),
+  .contract-review, .cr-layout, .cr-output, .cr-report {
+    display: block;
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: white;
+    color: black;
+  }
+  .contract-review { container-type: normal; font-size: 11pt; line-height: 1.45; }
+  .cr-output > .panel { border: 0; }
+  .cr-report .cr-quote, .cr-report .cr-clauses, .cr-print { display: block !important; }
+  .cr-report header { padding-bottom: 8px; }
+  .cr-overview, .cr-print, .cr-report footer { padding-top: 10px; }
+  .cr-group { margin: 14px 0; }
+  .cr-item, .cr-quote { padding: 8px 10px; }
+  .cr-item, .cr-quote, .cr-clauses li { break-inside: avoid; }
+  .cr-clauses li { margin: 6px 0; }
+  .cr-clauses p { display: inline; margin-left: 8px; }
+  .cr-report footer { break-before: avoid; }
+  .cr-report :is(header, h4, h5) { break-after: avoid; }
+  .cr-report .cr-badge { border: 1px solid currentColor; }
+}
