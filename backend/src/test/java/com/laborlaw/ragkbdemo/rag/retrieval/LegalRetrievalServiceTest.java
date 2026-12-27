@@ -23,7 +23,7 @@ class LegalRetrievalServiceTest {
         var budget = RequestBudget.start(Duration.ofSeconds(30));
         String question = "没有签劳动合同，应如何维权？".repeat(8);
         var embedding = mock(EmbeddingGateway.class);
-        when(embedding.embed(question)).thenReturn(List.of(.1, .2));
+        when(embedding.embed(question, budget)).thenReturn(List.of(.1, .2));
         when(embedding.expectedDimension()).thenReturn(2);
         var candidates = mock(RetrievalCandidateGateway.class);
         var spec = new RetrievalCandidateGateway.SearchSpec(20, question, .55);
@@ -40,7 +40,8 @@ class LegalRetrievalServiceTest {
         var result = service.retrieve(question, "CN", AS_OF, budget);
 
         assertThat(result.hits()).extracting(RagRetrievalHit::chunkRefId).containsExactly(1L, 2L, 3L, 5L, 6L);
-        verify(embedding).embed(question);
+        verify(embedding).embed(question, budget);
+        verify(embedding, never()).embed(question);
         verify(candidates).search(List.of(.1, .2), spec, budget);
     }
 
@@ -62,7 +63,7 @@ class LegalRetrievalServiceTest {
         var nanos = new AtomicLong();
         var budget = budgetWithClock(Duration.ofSeconds(1), nanos::get);
         var embedding = mock(EmbeddingGateway.class);
-        when(embedding.embed(anyString())).thenAnswer(call -> {
+        when(embedding.embed(anyString(), same(budget))).thenAnswer(call -> {
             nanos.set(Duration.ofSeconds(1).toNanos());
             return List.of(.1, .2);
         });
@@ -73,7 +74,24 @@ class LegalRetrievalServiceTest {
         assertThatThrownBy(() -> service.retrieve(request(), budget))
                 .isInstanceOfSatisfying(RagRetrievalException.class,
                         ex -> assertThat(ex.getDiagnosticCode()).isEqualTo("SEARCH_TIMEOUT"));
+        verify(embedding).embed(request().question(), budget);
         verifyNoInteractions(candidates);
+    }
+
+    @Test
+    void legacyRetrieveWithoutBudgetCallsSingleArgEmbed() {
+        var req = request();
+        var embedding = mock(EmbeddingGateway.class);
+        when(embedding.embed(req.question())).thenReturn(List.of(.1, .2));
+        when(embedding.expectedDimension()).thenReturn(2);
+        var candidates = mock(RetrievalCandidateGateway.class);
+        when(candidates.search(eq(List.of(.1, .2)), any())).thenReturn(List.of());
+        var service = new LegalRetrievalService(embedding, candidates);
+
+        assertThat(service.retrieve(req).hits()).isEmpty();
+        verify(embedding).embed(req.question());
+        verify(embedding, never()).embed(anyString(), any());
+        verify(candidates).search(eq(List.of(.1, .2)), any());
     }
 
     static RequestBudget budgetWithClock(Duration total, LongSupplier nanos) throws NoSuchMethodException {

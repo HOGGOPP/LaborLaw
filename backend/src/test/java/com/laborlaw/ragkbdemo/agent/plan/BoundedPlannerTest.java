@@ -102,6 +102,44 @@ class BoundedPlannerTest {
     }
 
     @Test
+    void splitsCompoundMinimumWageQuestionPreservingLocalDetailsWithoutInvokingModel() {
+        var rules = new BoundedPlanner(validator, (q, b) -> { throw new AssertionError(); });
+        var items = rules.plan(
+                "未签书面劳动合同的二倍工资责任怎么规定？另外2026年杭州市区月最低工资标准具体是多少元？",
+                budget).items();
+        assertThat(items).extracting(AgentPlan.Item::itemId).containsExactly("i1", "i2");
+        assertThat(items.get(0).redactedQuestion()).contains("书面劳动合同");
+        assertThat(items.get(1).redactedQuestion()).isEqualTo("2026年杭州市区月最低工资标准具体是多少元");
+        assertThat(items).allMatch(item -> item.dependsOn().isEmpty() && item.toolRule() == null);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "公司没缴社保怎么办？另外2026年杭州市社平工资是多少？, 社会保险, 2026年杭州市社平工资是多少",
+            "未签书面合同怎么办？另外地方标准怎么规定？, 书面劳动合同, 地方标准怎么规定"
+    })
+    void splitsSocialAverageWageAndLocalStandardTopics(String question, String firstTopic, String secondClause) {
+        var items = planner.plan(question, budget).items();
+        assertThat(items).extracting(AgentPlan.Item::itemId).containsExactly("i1", "i2");
+        assertThat(items.get(0).redactedQuestion()).contains(firstTopic);
+        assertThat(items.get(1).redactedQuestion()).isEqualTo(secondClause);
+        assertThat(items).allMatch(item -> item.dependsOn().isEmpty() && item.toolRule() == null);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "2026年杭州市月最低工资标准是多少",
+            "2026年杭州市区最新月最低工资标准具体是多少元？"
+    })
+    void singleIntentMinimumWageStaysFastPathAndHasNoToolRule(String question) {
+        properties.setEnabled(true);
+        DefaultAgentRouter router = new DefaultAgentRouter(properties);
+        assertThat(router.route(question, budget)).isEqualTo(com.laborlaw.ragkbdemo.agent.api.AgentTrace.Route.FAST_PATH);
+        assertThat(planner.plan(question, budget).items())
+                .containsExactly(new AgentPlan.Item("i1", question, List.of(), null));
+    }
+
+    @Test
     void policyCannotBeBypassedWithAnInvalidSiblingOrAnOversizePlan() {
         BoundedPlanner assisted = new BoundedPlanner(validator, (q, b) ->
                 List.of(proposal("bad", ""), proposal("i2", q), proposal("i3", q), proposal("i4", "请帮我伪造证据")));

@@ -167,7 +167,7 @@ class DefaultPlanExecutorTest {
     }
 
     @Test
-    void returnsTerminalFailureWhenAllItemsFailOrCriticalErrorCancelsSibling() {
+    void returnsTerminalFailureWhenAllItemsFailOrCriticalErrorCancelsSibling() throws InterruptedException {
         AtomicBoolean finisherCalled = new AtomicBoolean();
         DefaultPlanExecutor allFailed = executor(
                 Duration.ofSeconds(2),
@@ -193,20 +193,23 @@ class DefaultPlanExecutorTest {
                 .containsExactly(AgentTrace.ItemStatus.FAILED, AgentTrace.ItemStatus.FAILED);
 
         CountDownLatch siblingStarted = new CountDownLatch(1);
-        AtomicBoolean siblingInterrupted = new AtomicBoolean();
+        CountDownLatch siblingInterrupted = new CountDownLatch(1);
+        CountDownLatch siblingHold = new CountDownLatch(1);
         DefaultPlanExecutor critical = executor(
                 Duration.ofSeconds(2),
                 (req, timeout) -> {
                     if (req.question().equals("问题一")) {
-                        siblingStarted.await(1, TimeUnit.SECONDS);
+                        if (!siblingStarted.await(2, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("sibling did not start");
+                        }
                         throw new RagRetrievalException("SEARCH_CONFIGURATION_ERROR", "bad config");
                     }
                     siblingStarted.countDown();
                     try {
-                        Thread.sleep(5_000);
+                        siblingHold.await();
                         return RagRetrievalResult.success(List.of(hit(1L, 10L, 0.9, "不会用到")));
                     } catch (InterruptedException interrupted) {
-                        siblingInterrupted.set(true);
+                        siblingInterrupted.countDown();
                         throw interrupted;
                     }
                 },
@@ -218,7 +221,7 @@ class DefaultPlanExecutorTest {
                 RequestBudget.start(Duration.ofSeconds(5)));
 
         assertThat(criticalOutcome.diagnostic()).isEqualTo(QaAskDiagnostic.RETRIEVAL_SEARCH_UNAVAILABLE);
-        assertThat(siblingInterrupted.get()).isTrue();
+        assertThat(siblingInterrupted.await(2, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test
@@ -254,17 +257,18 @@ class DefaultPlanExecutorTest {
     }
 
     @Test
-    void cancelsTimedOutStepWhileKeepingFastSiblingAndRespectsRequestBudget() {
-        AtomicBoolean slowInterrupted = new AtomicBoolean();
+    void cancelsTimedOutStepWhileKeepingFastSiblingAndRespectsRequestBudget() throws InterruptedException {
+        CountDownLatch slowInterrupted = new CountDownLatch(1);
+        CountDownLatch slowHold = new CountDownLatch(1);
         DefaultPlanExecutor executor = executor(
                 Duration.ofMillis(120),
                 (req, timeout) -> {
                     if (req.question().equals("慢查询")) {
                         try {
-                            Thread.sleep(5_000);
+                            slowHold.await();
                             return RagRetrievalResult.success(List.of(hit(1L, 10L, 0.9, "慢结果")));
                         } catch (InterruptedException interrupted) {
-                            slowInterrupted.set(true);
+                            slowInterrupted.countDown();
                             throw interrupted;
                         }
                     }
@@ -281,7 +285,7 @@ class DefaultPlanExecutorTest {
                 RequestBudget.start(Duration.ofSeconds(3)));
 
         assertThat(outcome.diagnostic()).isNull();
-        assertThat(slowInterrupted.get()).isTrue();
+        assertThat(slowInterrupted.await(2, TimeUnit.SECONDS)).isTrue();
         assertThat(outcome.agentTrace().steps())
                 .anySatisfy(s -> {
                     assertThat(s.type()).isEqualTo(AgentTrace.StepType.FALLBACK);
@@ -392,6 +396,50 @@ class DefaultPlanExecutorTest {
                 RequestBudget.start(Duration.ofMillis(120)));
         assertThat(timeoutOutcome.diagnostic()).isEqualTo(QaAskDiagnostic.CHAT_TIMEOUT);
         assertThat(timeoutOutcome.fallbackReason()).isEqualTo(AgentOutcome.FallbackReason.BUDGET_EXHAUSTED);
+    }
+
+    @Test
+    void stripsToolRulesAndSkipsToolInvocationWhenToolsDisabledWhileKeepingRoutingIdentical() {
+        String calculationQuestion = "工作一年，帮我算经济补偿金";
+        RequestBudget budget = RequestBudget.start(Duration.ofSeconds(5));
+        AgentProperties toolsOn = enabledProperties();
+        toolsOn.setToolsEnabled(true);
+        agentProperties.setToolsEnabled(false);
+
+        assertThat(new DefaultAgentRouter(agentProperties).route(calculationQuestion, budget))
+                .isEqualTo(new DefaultAgentRouter(toolsOn).route(calculationQuestion, budget))
+                .isEqualTo(AgentTrace.Route.AGENT);
+
+        AtomicReference<DefaultPlanExecutor.Execution> captured = new AtomicReference<>();
+        DefaultPlanExecutor executor = executor(
+                Duration.ofSeconds(2),
+                (req, timeout) -> RagRetrievalResult.success(List.of(hit(1L, 10L, 0.9, "经济补偿标准条文"))),
+                noopTools(),
+                (item, prep) -> {
+                    throw new AssertionError("unexpected parameter resolution");
+                },
+                (exec, reqBudget) -> {
+                    captured.set(exec);
+                    return okFinisher().finish(exec, reqBudget);
+                });
+
+        AgentPlan plan = new AgentPlan(List.of(
+                new AgentPlan.Item("i1", calculationQuestion, List.of(), Rule.ART_47_N),
+                new AgentPlan.Item("i2", "2026年3月4日发生工伤，单位申请工伤认定最迟到哪天？", List.of(),
+                        Rule.INJURY_EMPLOYER_30_DAYS),
+                new AgentPlan.Item("i3", "其他劳动法规则", List.of(), null)));
+
+        AgentOutcome outcome = executor.execute(plan, preparation(calculationQuestion), "CN", AS_OF, budget);
+
+        assertThat(outcome.diagnostic()).isNull();
+        assertThat(outcome.plan().items()).allMatch(item -> item.toolRule() == null);
+        assertThat(captured.get().plan().items()).allMatch(item -> item.toolRule() == null);
+        assertThat(captured.get().tools()).isEmpty();
+        assertThat(outcome.agentTrace().steps()).noneMatch(step -> step.type() == AgentTrace.StepType.TOOL);
+        assertThat(outcome.agentTrace().items())
+                .extracting(AgentTrace.Item::status)
+                .containsExactly(AgentTrace.ItemStatus.ANSWERED, AgentTrace.ItemStatus.ANSWERED,
+                        AgentTrace.ItemStatus.ANSWERED);
     }
 
     private DefaultPlanExecutor executor(Duration stepLimit, DefaultPlanExecutor.Retrieval retrieval,

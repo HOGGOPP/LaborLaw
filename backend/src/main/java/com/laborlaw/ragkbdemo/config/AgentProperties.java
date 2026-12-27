@@ -10,6 +10,7 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "rag.agent")
 public class AgentProperties {
     private boolean enabled;
+    private boolean toolsEnabled = true;
     private Duration totalBudget = Duration.ofSeconds(220);
     private int maxRetrievalSteps = 3;
     private int maxConcurrency = 2;
@@ -19,6 +20,9 @@ public class AgentProperties {
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
+
+    public boolean isToolsEnabled() { return toolsEnabled; }
+    public void setToolsEnabled(boolean toolsEnabled) { this.toolsEnabled = toolsEnabled; }
 
     public Duration getTotalBudget() { return totalBudget; }
     public void setTotalBudget(Duration totalBudget) {

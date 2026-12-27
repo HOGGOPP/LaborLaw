@@ -17,6 +17,7 @@ class AgentPropertiesTest {
     void defaultsKeepBothCandidatesOffAndLeaveTimeForPersistence() {
         AgentProperties properties = new AgentProperties();
         assertThat(properties.isEnabled()).isFalse();
+        assertThat(properties.isToolsEnabled()).isTrue();
         assertThat(properties.getTotalBudget()).isEqualTo(Duration.ofSeconds(220));
         assertThat(properties.getMaxRetrievalSteps()).isEqualTo(3);
         assertThat(properties.getMaxConcurrency()).isEqualTo(2);
@@ -28,13 +29,15 @@ class AgentPropertiesTest {
     @Test
     void bindsAgentSettingsUnderOnePrefix() {
         new ApplicationContextRunner().withUserConfiguration(Binding.class)
-                .withPropertyValues("rag.agent.enabled=true", "rag.agent.total-budget=95s",
+                .withPropertyValues("rag.agent.enabled=true", "rag.agent.tools-enabled=false",
+                        "rag.agent.total-budget=95s",
                         "rag.agent.max-retrieval-steps=2", "rag.agent.max-concurrency=1",
                         "rag.agent.bm25-long-query-enabled=true", "rag.agent.bm25-long-query-threshold=120",
                         "rag.agent.bm25-long-query-min-match-percent=40")
                 .run(context -> {
                     AgentProperties properties = context.getBean(AgentProperties.class);
                     assertThat(properties.isEnabled()).isTrue();
+                    assertThat(properties.isToolsEnabled()).isFalse();
                     assertThat(properties.getTotalBudget()).isEqualTo(Duration.ofSeconds(95));
                     assertThat(properties.getMaxRetrievalSteps()).isEqualTo(2);
                     assertThat(properties.getMaxConcurrency()).isEqualTo(1);

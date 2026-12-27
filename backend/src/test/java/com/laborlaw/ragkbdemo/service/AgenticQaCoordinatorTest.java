@@ -299,15 +299,16 @@ class AgenticQaCoordinatorTest {
     void legalRetrievalServiceChecksBudgetAndDelegatesEmbedding() {
         EmbeddingGateway embedding = mock(EmbeddingGateway.class);
         RetrievalCandidateGateway candidates = mock(RetrievalCandidateGateway.class);
-        when(embedding.embed("测试问题")).thenReturn(List.of(0.5, 0.5));
+        RequestBudget budget = RequestBudget.start(Duration.ofSeconds(10));
+        when(embedding.embed("测试问题", budget)).thenReturn(List.of(0.5, 0.5));
         when(embedding.expectedDimension()).thenReturn(2);
         when(candidates.search(any(), any(), any(RequestBudget.class))).thenReturn(List.of());
         when(candidates.search(any(), any())).thenReturn(List.of());
 
         LegalRetrievalService realService = new LegalRetrievalService(embedding, candidates, new RetrievalProperties());
-        RequestBudget budget = RequestBudget.start(Duration.ofSeconds(10));
         realService.retrieve(new RagRetrievalRequest("测试问题", 5, 0.55, "CN", AS_OF), budget);
-        verify(embedding, times(1)).embed("测试问题");
+        verify(embedding, times(1)).embed("测试问题", budget);
+        verify(embedding, never()).embed("测试问题");
         verify(candidates, times(1)).search(any(), any(), eq(budget));
     }
 

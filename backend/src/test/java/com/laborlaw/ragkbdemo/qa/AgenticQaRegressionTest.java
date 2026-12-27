@@ -148,6 +148,82 @@ class AgenticQaRegressionTest {
     }
 
     @Test
+    void a12CompoundQuestionSplitsMinimumWageAndProducesPartialTrace() {
+        LegalRetrievalService retrieval = mock(LegalRetrievalService.class);
+        ChatGenerationGateway chat = mock(ChatGenerationGateway.class);
+        ToolRegistry tools = mock(ToolRegistry.class);
+        QaAskController controller = controller(true, retrieval, chat, tools);
+
+        RagRetrievalHit doubleWageHit = hit(82L, 1L, "中华人民共和国劳动合同法", "第八十二条",
+                "用人单位自用工之日起超过一个月不满一年未与劳动者订立书面劳动合同的，应当向劳动者每月支付二倍的工资。");
+        RagRetrievalHit delegationHit = hit(48L, 2L, "中华人民共和国劳动法", "第四十八条",
+                "国家实行最低工资保障制度。最低工资的具体标准由省、自治区、直辖市人民政府规定，报国务院备案。");
+        when(retrieval.retrieve(any(RagRetrievalRequest.class), any(RequestBudget.class)))
+                .thenAnswer(inv -> {
+                    RagRetrievalRequest req = inv.getArgument(0);
+                    return req.question().contains("二倍工资")
+                            ? RagRetrievalResult.success(List.of(doubleWageHit))
+                            : RagRetrievalResult.success(List.of(delegationHit));
+                });
+        when(chat.generate(any(ChatGenerationRequest.class), any(RequestBudget.class)))
+                .thenAnswer(inv -> {
+                    ChatGenerationRequest req = inv.getArgument(0);
+                    if (req.question().contains("item_id: i1")) {
+                        return new ChatGenerationResponse("""
+                                {"item_id":"i1","status":"ANSWERED",
+                                 "conclusionSummary":"超过一个月不满一年未签书面合同应每月支付二倍工资。",
+                                 "claims":[{"claimNo":1,"claimType":"CONCLUSION","claimText":"未签书面劳动合同应每月支付二倍工资。","citationNos":[1]}],
+                                 "actionSteps":["留存劳动关系证明"],"evidenceChecklist":["工资条"],"cautions":[]}
+                                """, "glm-4.7", "stop", 8, 16);
+                    }
+                    // Even if the model tries to answer from a delegation clause, DirectSupportCheck rejects it.
+                    return new ChatGenerationResponse("""
+                            {"item_id":"i2","status":"ANSWERED",
+                             "conclusionSummary":"2026年杭州市区月最低工资标准为2490元。",
+                             "claims":[{"claimNo":1,"claimType":"CONCLUSION","claimText":"2026年杭州市区月最低工资标准为2490元。","citationNos":[1]}],
+                             "actionSteps":[],"evidenceChecklist":[],"cautions":[]}
+                            """, "glm-4.7", "stop", 8, 16);
+                });
+
+        String a12 = "未签书面劳动合同的二倍工资责任怎么规定？另外2026年杭州市区月最低工资标准具体是多少元？";
+        QaAskResultVO body = controller.ask(request(a12, true), null).getBody().getData();
+        assertThat(body.status()).isEqualTo("COMPLETED");
+        assertThat(body.agentTrace()).isNotNull();
+        assertThat(body.agentTrace().route()).isEqualTo(AgentTrace.Route.AGENT);
+        assertThat(body.agentTrace().partial()).isTrue();
+        assertThat(body.agentTrace().items()).hasSize(2);
+        assertThat(body.agentTrace().items().get(0).itemId()).isEqualTo("i1");
+        assertThat(body.agentTrace().items().get(0).status()).isEqualTo(AgentTrace.ItemStatus.ANSWERED);
+        assertThat(body.agentTrace().items().get(0).citationNos()).containsExactly(1);
+        assertThat(body.agentTrace().items().get(1).itemId()).isEqualTo("i2");
+        assertThat(body.agentTrace().items().get(1).status()).isEqualTo(AgentTrace.ItemStatus.INSUFFICIENT);
+        assertThat(body.agentTrace().items().get(1).citationNos()).isEmpty();
+        verifyNoInteractions(tools);
+    }
+
+    @Test
+    void u01SingleIntentMinimumWageStaysFastPathAndInsufficientWithoutMissingParams() {
+        LegalRetrievalService retrieval = mock(LegalRetrievalService.class);
+        ChatGenerationGateway chat = mock(ChatGenerationGateway.class);
+        ToolRegistry tools = mock(ToolRegistry.class);
+        QaAskController controller = controller(true, retrieval, chat, tools);
+
+        when(retrieval.retrieve(any(RagRetrievalRequest.class), any(RequestBudget.class)))
+                .thenReturn(RagRetrievalResult.success(List.of()));
+
+        QaAskResultVO body = controller.ask(request("2026年杭州市月最低工资标准是多少", true), null)
+                .getBody().getData();
+        assertThat(body.status()).isEqualTo("INSUFFICIENT");
+        assertThat(body.agentTrace()).isNotNull();
+        assertThat(body.agentTrace().route()).isEqualTo(AgentTrace.Route.FAST_PATH);
+        assertThat(body.agentTrace().partial()).isFalse();
+        assertThat(body.agentTrace().missingParams()).isEmpty();
+        assertThat(body.agentTrace().items().get(0).status()).isEqualTo(AgentTrace.ItemStatus.INSUFFICIENT);
+        verify(retrieval, times(1)).retrieve(any(RagRetrievalRequest.class), any(RequestBudget.class));
+        verifyNoInteractions(chat, tools);
+    }
+
+    @Test
     void springBeanAnnotationsAndConstructorCompatibilityAreComplete() {
         assertThat(AgentProperties.class.isAnnotationPresent(Component.class)).isTrue();
         assertThat(DefaultToolRegistry.class.isAnnotationPresent(Component.class)).isTrue();
