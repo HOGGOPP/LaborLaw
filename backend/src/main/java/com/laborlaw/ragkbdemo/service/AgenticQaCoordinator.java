@@ -14,6 +14,7 @@ import com.laborlaw.ragkbdemo.agent.plan.EvidenceMerger;
 import com.laborlaw.ragkbdemo.agent.plan.PlanValidator;
 import com.laborlaw.ragkbdemo.agent.plan.StepBudget;
 import com.laborlaw.ragkbdemo.agent.verify.AnswerAssembler;
+import com.laborlaw.ragkbdemo.agent.verify.DeadlineAnswer;
 import com.laborlaw.ragkbdemo.agent.verify.DefaultItemVerifier;
 import com.laborlaw.ragkbdemo.agent.verify.ItemPrompt;
 import com.laborlaw.ragkbdemo.agent.verify.ItemResponseParser;
@@ -341,12 +342,11 @@ public class AgenticQaCoordinator {
         List<AgentOutcome.ItemResult> itemResults = new ArrayList<>();
         QaAskPreparation preparation = execution.preparation();
         QaAskDiagnostic firstCoreFailure = null;
-        String modelName = null;
+        String modelName = "DETERMINISTIC";
         String finishReason = null;
         int totalInputTokens = 0;
         int totalOutputTokens = 0;
         Instant started = Instant.now();
-        boolean generatedAny = false;
 
         for (AgentPlan.Item item : execution.plan().items()) {
             String itemId = item.itemId();
@@ -402,6 +402,17 @@ public class AgenticQaCoordinator {
                         QaAskDiagnostic.CHAT_TIMEOUT, AgentOutcome.FallbackReason.BUDGET_EXHAUSTED);
             }
 
+            // Bind the statutory period to frozen evidence before the assembler adds the deadline.
+            if (toolResult != null && toolResult.status() == ToolRegistry.Status.CALCULATED
+                    && toolResult.rule().tool() == ToolRegistry.Tool.CALC_DEADLINE) {
+                long verifyStarted = System.nanoTime();
+                var candidate = DeadlineAnswer.candidate(toolResult.rule(), itemEvidence);
+                itemResults.add(itemVerifier.verify(item, itemEvidence, candidate, toolResult, budget));
+                steps.add(new AgentTrace.Step(AgentTrace.StepType.VERIFY, itemId, null, null,
+                        elapsedMillis(verifyStarted)));
+                continue;
+            }
+
             long genStarted = System.nanoTime();
             ChatGenerationResponse generated;
             try {
@@ -424,7 +435,6 @@ public class AgenticQaCoordinator {
                 return new AgentOutcome(execution.plan(), itemResults, null, trace, diagnostic, planningFallback);
             }
 
-            generatedAny = true;
             modelName = generated.modelName();
             finishReason = generated.finishReason();
             totalInputTokens += Math.max(0, generated.inputTokens());
@@ -469,7 +479,7 @@ public class AgenticQaCoordinator {
         if (assembled.status() == QaAnswerStatus.COMPLETED) {
             ChatGenerationResponse aggregate = new ChatGenerationResponse(
                     "{}",
-                    generatedAny && modelName != null ? modelName : "UNKNOWN",
+                    Objects.requireNonNullElse(modelName, "UNKNOWN"),
                     finishReason == null ? "stop" : finishReason,
                     totalInputTokens,
                     totalOutputTokens);

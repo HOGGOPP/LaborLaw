@@ -37,6 +37,8 @@ import com.laborlaw.ragkbdemo.rag.retrieval.RetrievalCandidateGateway;
 import com.laborlaw.ragkbdemo.security.QaQuestionPolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Duration;
@@ -260,6 +262,92 @@ class AgenticQaCoordinatorTest {
     }
 
     @Test
+    void arbitrationContinuationCitesThePeriodAndUsesOnlyTheCalculatedDate() {
+        String question = "2024年10月1日我知道权利被侵害，请帮我计算劳动仲裁时效截止日期是哪天？";
+        RagRetrievalHit unrelated = hit(1L, 1L, "劳动争议调解仲裁法", "第二十八条", "申请人申请仲裁应当提交书面仲裁申请。");
+        RagRetrievalHit basis = hit(27L, 1L, "中华人民共和国劳动争议调解仲裁法", "第二十七条",
+                "劳动争议申请仲裁的时效期间为一年。仲裁时效期间从当事人知道或者应当知道其权利被侵害之日起计算。");
+
+        var result = deadlineContinuation(question, "2024-10-01", List.of(unrelated, basis));
+
+        assertThat(result.status()).isEqualTo(QaAnswerStatus.COMPLETED);
+        assertThat(result.agentTrace().partial()).isFalse();
+        assertThat(result.agentTrace().items())
+                .containsExactly(new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(1)));
+        assertThat(result.completion().generation().modelName()).isEqualTo("DETERMINISTIC");
+        assertThat(result.completion().answer().conclusionSummary()).contains("截止日期2025-10-01")
+                .doesNotContain("2024年10月1日", "2024-10-01");
+        assertThat(result.completion().answer().claims().get(0).claimText()).contains("2025-10-01");
+        assertThat(result.completion().answer().claims().get(0).citations()).containsExactly(basis);
+        assertThat(result.completion().answer().cautions()).anyMatch(c -> c.contains("未叠加法定节假日顺延"));
+        assertThat(traceCodec.encode(result.agentTrace())).doesNotContain("2024-10-01", "2025-10-01");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "员工发生工伤，用人单位申请工伤认定的最迟截止日期是哪天？|2024-01-31|2024-03-01",
+            "我因工受伤但公司没申请，个人申请工伤认定的最晚截止日期是哪天？|2024-02-29|2025-02-28"
+    })
+    void deadlineContinuationUsesTheStatutoryPeriodForEachApplicant(String question, String event, String deadline) {
+        RagRetrievalHit basis = hit(17L, 2L, "工伤保险条例", "第十七条",
+                "所在单位应当自事故伤害发生之日起30日内提出工伤认定申请。用人单位未按规定申请的，工伤职工可在事故伤害发生之日起1年内提出工伤认定申请。");
+
+        var result = deadlineContinuation(question, event, List.of(basis));
+
+        assertThat(result.status()).isEqualTo(QaAnswerStatus.COMPLETED);
+        assertThat(result.completion().answer().conclusionSummary()).contains("截止日期" + deadline);
+        assertThat(result.completion().answer().claims().get(0).citations()).containsExactly(basis);
+    }
+
+    @Test
+    void calculatedDeadlineAloneCannotSupportAConclusion() {
+        RagRetrievalHit unrelated = hit(17L, 2L, "工伤保险条例", "第十七条",
+                "工伤职工可在事故伤害发生之日起1年内提出工伤认定申请。");
+        RagRetrievalHit noPeriod = hit(27L, 1L, "劳动争议调解仲裁法", "第二十七条", "仲裁时效从当事人知道权利被侵害之日起计算。");
+        RagRetrievalHit wrongPeriod = hit(28L, 1L, "劳动争议调解仲裁法", "第二十七条", "仲裁时效为一年半。");
+        var result = deadlineContinuation("劳动仲裁最晚哪天申请？", "2023-06-05",
+                List.of(unrelated, noPeriod, wrongPeriod));
+
+        assertThat(result.status()).isEqualTo(QaAnswerStatus.INSUFFICIENT);
+        assertThat(result.agentTrace().items())
+                .containsExactly(new AgentTrace.Item("i1", AgentTrace.ItemStatus.INSUFFICIENT, List.of()));
+        assertThat(result.completion()).isNull();
+    }
+
+    private AgenticQaCoordinator.ExecutionResult deadlineContinuation(
+            String question, String eventDate, List<RagRetrievalHit> hits) {
+        when(retrievalService.retrieve(any(RagRetrievalRequest.class), any(RequestBudget.class)))
+                .thenReturn(RagRetrievalResult.success(hits));
+        var firstPrep = preparation(question, true, null);
+        var firstBudget = coordinator.startBudget();
+        var first = coordinator.execute(command(question, true, null), firstPrep,
+                coordinator.decide(firstPrep, firstBudget), firstBudget);
+        assertThat(first.status()).isEqualTo(QaAnswerStatus.INSUFFICIENT);
+        assertThat(first.agentTrace().missingParams()).containsExactly(
+                new MissingParam("i1", ToolRegistry.Tool.CALC_DEADLINE, MissingParam.Key.EVENT_DATE, true));
+        verifyNoInteractions(chatGateway);
+
+        var parent = parentAwaitingParams(first.agentTrace());
+        var message = new QaMessage();
+        message.setContentRedacted(question);
+        when(sessionMapper.selectById(1L)).thenReturn(activeSession());
+        when(answerMapper.selectByPublicIdAndSessionId(PARENT_ANSWER_ID, 1L)).thenReturn(parent);
+        when(messageMapper.selectById(99L)).thenReturn(message);
+        var continuation = new Continuation(PARENT_ANSWER_ID, "i1", Map.of(MissingParam.Key.EVENT_DATE, eventDate));
+        var prep = preparation(question, true, continuation);
+        var budget = coordinator.startBudget();
+        var result = coordinator.execute(command(question, true, continuation), prep,
+                coordinator.decide(prep, budget), budget);
+        assertThat(result.agentTrace().steps()).extracting(AgentTrace.Step::tool).contains(ToolRegistry.Tool.CALC_DEADLINE);
+        assertThat(result.agentTrace().steps()).extracting(AgentTrace.Step::type)
+                .containsSubsequence(AgentTrace.StepType.RETRIEVE, AgentTrace.StepType.TOOL, AgentTrace.StepType.VERIFY)
+                .doesNotContain(AgentTrace.StepType.GENERATE);
+        assertThat(result.agentTrace().missingParams()).isEmpty();
+        verifyNoInteractions(chatGateway);
+        return result;
+    }
+
+    @Test
     void invalidOrCrossSessionContinuationIsRejectedBeforeRetrievalAndChat() {
         QaSession session = activeSession();
         when(sessionMapper.selectById(1L)).thenReturn(session);
@@ -322,11 +410,6 @@ class AgenticQaCoordinatorTest {
     }
 
     private QaAnswer parentAwaitingDoubleWageParams() {
-        QaAnswer parent = new QaAnswer();
-        parent.setId(50L);
-        parent.setPublicId(PARENT_ANSWER_ID);
-        parent.setQuestionMessageId(99L);
-        parent.setAnswerStatus(QaAnswerStatus.INSUFFICIENT.name());
         AgentTrace trace = new AgentTrace(
                 AgentTrace.Route.AGENT,
                 false,
@@ -338,6 +421,15 @@ class AgenticQaCoordinatorTest {
                         new MissingParam("i1", ToolRegistry.Tool.CALC_DOUBLE_WAGE, MissingParam.Key.UNPAID_MONTHS, true)
                 )
         );
+        return parentAwaitingParams(trace);
+    }
+
+    private QaAnswer parentAwaitingParams(AgentTrace trace) {
+        QaAnswer parent = new QaAnswer();
+        parent.setId(50L);
+        parent.setPublicId(PARENT_ANSWER_ID);
+        parent.setQuestionMessageId(99L);
+        parent.setAnswerStatus(QaAnswerStatus.INSUFFICIENT.name());
         parent.setAgentTrace(traceCodec.encode(trace));
         return parent;
     }
