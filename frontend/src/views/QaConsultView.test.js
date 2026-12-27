@@ -416,4 +416,130 @@ describe('QaConsultView', () => {
       params: { unpaid_months: '3' }
     })
   })
+
+  it('renders pending-params notice and QaParamForm above trace for INSUFFICIENT AGENT calc_severance response', async () => {
+    const answerId = 'WYFQPN8GHWXWJK2X68PJ1D8HZ6'
+    harness.conversation.state.phase = 'insufficient'
+    harness.conversation.state.question = '帮我算一下违法解除劳动合同赔偿金应该赔多少？'
+    harness.conversation.state.result = {
+      sessionId: 'TX1QPG2N34ZS34MSC2QP4XEGKA',
+      answerId,
+      status: 'INSUFFICIENT',
+      answer: {
+        conclusionSummary: '现有法律依据不足，暂时无法形成可靠回答。请补充关键信息后重新提问。',
+        actionSteps: [],
+        evidenceChecklist: [],
+        cautions: [],
+        disclaimer: '本回答仅供参考，不构成正式法律意见。'
+      },
+      citations: [],
+      degraded: false,
+      diagnosticCode: null,
+      agent_trace: {
+        version: 1,
+        route: 'AGENT',
+        partial: false,
+        steps: [
+          { type: 'ROUTE', elapsed_ms: 0 },
+          { type: 'PLAN', elapsed_ms: 0 },
+          { type: 'RETRIEVE', item_id: 'i1', hit_count: 5, elapsed_ms: 278 },
+          { type: 'TOOL', item_id: 'i1', tool: 'calc_severance', elapsed_ms: 1 },
+          { type: 'VERIFY', item_id: 'i1', elapsed_ms: 0 }
+        ],
+        items: [{ item_id: 'i1', status: 'MISSING_PARAMS', citation_nos: [] }],
+        missing_params: [
+          {
+            item_id: 'i1',
+            tool: 'calc_severance',
+            key: 'monthly_wage',
+            required: true,
+            type: 'decimal',
+            format: 'money',
+            label: '月工资',
+            constraints: { min: 0, scale: 2 }
+          },
+          {
+            item_id: 'i1',
+            tool: 'calc_severance',
+            key: 'service_months',
+            required: true,
+            type: 'integer',
+            format: 'months',
+            label: '工作月数',
+            constraints: { min: 0 }
+          }
+        ]
+      }
+    }
+    const wrapper = mountView()
+
+    const notice = wrapper.get('[data-testid="qa-insufficient"]')
+    expect(notice.text()).toContain('需要补充计算参数')
+    expect(notice.text()).toContain('2 项关键参数')
+    expect(notice.text()).not.toContain('现有法律依据不足，已主动拦截')
+    expect(notice.text()).not.toContain('知识库中的材料无法直接支持结论')
+
+    const answerEl = wrapper.get('[data-testid="qa-answer"]').element
+    const formEl = wrapper.get('[data-testid="qa-param-form"]').element
+    const traceEl = wrapper.get('details.trace').element
+    expect(answerEl.contains(formEl)).toBe(true)
+    expect(Boolean(formEl.compareDocumentPosition(traceEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+    expect(wrapper.get('[data-testid="qa-agent-trace"]').text()).toContain('calc_severance')
+
+    await wrapper.get('[data-testid="qa-param-input-monthly_wage"]').setValue('10000')
+    await wrapper.get('[data-testid="qa-param-input-service_months"]').setValue('30')
+    await wrapper.get('[data-testid="qa-param-form"] form').trigger('submit')
+
+    expect(harness.conversation.submitContinuation).toHaveBeenCalledWith({
+      parentAnswerId: answerId,
+      itemId: 'i1',
+      params: { monthly_wage: '10000', service_months: '30' }
+    })
+  })
+
+  it('keeps U01 insufficient-law guidance unchanged when missing_params is empty', () => {
+    harness.conversation.state.phase = 'insufficient'
+    harness.conversation.state.result = {
+      answerId: '01K10000000000000000000000',
+      status: 'INSUFFICIENT',
+      citations: [],
+      degraded: false,
+      agent_trace: {
+        version: 1,
+        route: 'AGENT',
+        partial: false,
+        steps: [{ type: 'RETRIEVE', item_id: 'i1', hit_count: 0, elapsed_ms: 12 }],
+        items: [{ item_id: 'i1', status: 'INSUFFICIENT', citation_nos: [] }],
+        missing_params: []
+      }
+    }
+    const wrapper = mountView()
+
+    const notice = wrapper.get('[data-testid="qa-insufficient"]')
+    expect(notice.text()).toContain('现有法律依据不足，已主动拦截')
+    expect(notice.text()).toContain('知识库中的材料无法直接支持结论')
+    expect(notice.text()).not.toContain('需要补充计算参数')
+    expect(wrapper.find('[data-testid="qa-param-form"]').exists()).toBe(false)
+  })
+
+  it('falls back to insufficient-law guidance when missing_params only has malformed entries', () => {
+    harness.conversation.state.phase = 'insufficient'
+    harness.conversation.state.result = {
+      answerId: '01K10000000000000000000000',
+      status: 'INSUFFICIENT',
+      citations: [],
+      agent_trace: {
+        version: 1,
+        route: 'AGENT',
+        partial: false,
+        steps: [],
+        items: [{ item_id: 'i1', status: 'MISSING_PARAMS', citation_nos: [] }],
+        missing_params: [{ item_id: 'bad-id-9999', key: 'monthly_wage', tool: 'calc_severance' }]
+      }
+    }
+    const wrapper = mountView()
+
+    expect(wrapper.get('[data-testid="qa-insufficient"]').text()).toContain('现有法律依据不足，已主动拦截')
+    expect(wrapper.find('[data-testid="qa-param-form"]').exists()).toBe(false)
+  })
 })

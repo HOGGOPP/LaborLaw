@@ -37,12 +37,19 @@ const authExpired = computed(() => [401, 403].includes(
 const previousResults = computed(() => (
   Array.isArray(state.previousResults) ? state.previousResults : []
 ))
+const SAFE_ITEM_ID = /^(?:i|q|item[-_]?)[1-9][0-9]{0,2}$/
 const missingParams = computed(() => {
   const result = state.result
   if (!result || !['COMPLETED', 'INSUFFICIENT'].includes(result.status)) return []
   const trace = result.agent_trace
   if (!trace || typeof trace !== 'object' || trace.version !== 1) return []
-  return Array.isArray(trace.missing_params) ? trace.missing_params : []
+  return Array.isArray(trace.missing_params)
+    ? trace.missing_params.filter(item => (
+        item && typeof item === 'object'
+        && typeof item.item_id === 'string' && SAFE_ITEM_ID.test(item.item_id)
+        && typeof item.key === 'string' && item.key.trim()
+      ))
+    : []
 })
 const showParamForm = computed(() => (
   Boolean(state.result?.answerId) && missingParams.value.length > 0 && !isWorking.value
@@ -163,15 +170,17 @@ defineExpose({ startNewSession })
 
     <template v-else-if="state.result">
       <QaOpinion :result="state.result"
-                 :question="state.question !== trimmedQuestion ? state.question : ''" />
-      <QaParamForm
-        v-if="showParamForm"
-        :parent-answer-id="state.result.answerId"
-        :missing-params="missingParams"
-        :confirmed-counts="state.confirmedCounts || {}"
-        :disabled="isWorking"
-        @submit-params="submitMissingParams"
-      />
+                 :question="state.question !== trimmedQuestion ? state.question : ''">
+        <template v-if="showParamForm" #param-form>
+          <QaParamForm
+            :parent-answer-id="state.result.answerId"
+            :missing-params="missingParams"
+            :confirmed-counts="state.confirmedCounts || {}"
+            :disabled="isWorking"
+            @submit-params="submitMissingParams"
+          />
+        </template>
+      </QaOpinion>
     </template>
 
     <section v-if="previousResults.length" class="qa-previous-results" data-testid="qa-previous-results"
