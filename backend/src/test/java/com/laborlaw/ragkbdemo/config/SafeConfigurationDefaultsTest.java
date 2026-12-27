@@ -63,6 +63,30 @@ class SafeConfigurationDefaultsTest {
     }
 
     @Test
+    void agentSwitchesAreOptInAndMatchTheBackendEnvironmentAllowlist() throws IOException {
+        Properties config = loadYaml(MAIN_CONFIG);
+        String script = Files.readString(Path.of("../scripts/local-stack-common.ps1"), StandardCharsets.UTF_8);
+        String backend = script.substring(script.indexOf("function Invoke-WithBackendEnvironment"),
+                script.indexOf("function Ensure-ElasticsearchConfigFiles"));
+        assertThat(config.getProperty("rag.agent.enabled")).isEqualTo("${RAG_AGENT_ENABLED:false}");
+        assertThat(config.getProperty("rag.agent.total-budget")).isEqualTo("${RAG_AGENT_TOTAL_BUDGET:220s}");
+        assertThat(config.getProperty("rag.agent.max-retrieval-steps")).isEqualTo("${RAG_AGENT_MAX_RETRIEVAL_STEPS:3}");
+        assertThat(config.getProperty("rag.agent.max-concurrency")).isEqualTo("${RAG_AGENT_MAX_CONCURRENCY:2}");
+        assertThat(config.getProperty("rag.agent.bm25-long-query-enabled"))
+                .isEqualTo("${RAG_AGENT_BM25_LONG_QUERY_ENABLED:false}");
+        assertThat(config.getProperty("rag.agent.bm25-long-query-threshold"))
+                .isEqualTo("${RAG_AGENT_BM25_LONG_QUERY_THRESHOLD:80}");
+        assertThat(config.getProperty("rag.agent.bm25-long-query-min-match-percent"))
+                .isEqualTo("${RAG_AGENT_BM25_LONG_QUERY_MIN_MATCH_PERCENT:30}");
+        for (String key : config.stringPropertyNames()) {
+            if (key.startsWith("rag.agent.")) {
+                String value = config.getProperty(key);
+                assertThat(backend).contains("'" + value.substring(2, value.indexOf(':')) + "'");
+            }
+        }
+    }
+
+    @Test
     void ragAiDefaultsStayProviderNeutral() throws IOException {
         String main = Files.readString(MAIN_CONFIG, StandardCharsets.UTF_8);
 

@@ -1,5 +1,6 @@
 package com.laborlaw.ragkbdemo.controller;
 
+import com.laborlaw.ragkbdemo.agent.api.AgentTrace;
 import com.laborlaw.ragkbdemo.exception.ApiOperationException;
 import com.laborlaw.ragkbdemo.service.QaSessionHistoryService;
 import com.laborlaw.ragkbdemo.vo.PageVO;
@@ -13,6 +14,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -45,7 +48,42 @@ class QaSessionHistoryControllerTest {
                         .param("page_size", "10"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].agent_trace").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data.records[0].agentTrace").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.data.records[0].answerId").value("ANSWER_PUBLIC_ID"));
+    }
+
+    @Test
+    void historyMayShowPublicTraceButNeverCarriesContinuationOrInternalIds() throws Exception {
+        AgentTrace trace = new AgentTrace(AgentTrace.Route.AGENT, true, List.of(),
+                List.of(new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(1)),
+                        new AgentTrace.Item("i2", AgentTrace.ItemStatus.INSUFFICIENT, List.of())), List.of());
+        QaSessionHistoryItemVO original = page().getRecords().get(0);
+        QaSessionHistoryItemVO item = new QaSessionHistoryItemVO(original.answerId(), original.sequenceNo(),
+                original.question(), original.status(), original.answer(), original.citations(), false, null,
+                original.createdAt(), original.completedAt(), trace);
+        when(service.page(eq(SESSION_ID), eq(RAW_TOKEN), eq(1L), eq(10L)))
+                .thenReturn(new PageVO<>(List.of(item), 1L, 1L, 10L, 1L));
+
+        String json = mockMvc.perform(get("/api/qa/sessions/{id}/answers", SESSION_ID)
+                        .header("X-QA-Session-Token", RAW_TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].agent_trace.version").value(1))
+                .andExpect(jsonPath("$.data.records[0].agent_trace.partial").value(true))
+                .andExpect(jsonPath("$.data.records[0].agent_trace.items[0].citation_nos[0]").value(1))
+                .andExpect(jsonPath("$.data.records[0].agent_trace.missing_params").isEmpty())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json).doesNotContain(RAW_TOKEN, "sessionToken", "chunkRefId", "documentVersionId",
+                "continuation", "parentAnswerId", "agentTrace", "supportsAgentTrace");
+    }
+
+    @Test
+    void historyRejectsATraceReferencingAnUnpublishedCitation() {
+        AgentTrace trace = new AgentTrace(AgentTrace.Route.AGENT, false, List.of(),
+                List.of(new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(99))), List.of());
+        assertThatThrownBy(() -> new QaSessionHistoryItemVO("ANSWER_PUBLIC_ID", 1, "redacted question",
+                "COMPLETED", null, page().getRecords().get(0).citations(), false, null, null, null, trace))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("non-public citation");
     }
 
     @Test

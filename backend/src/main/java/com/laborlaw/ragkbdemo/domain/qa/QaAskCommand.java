@@ -1,5 +1,7 @@
 package com.laborlaw.ragkbdemo.domain.qa;
 
+import com.laborlaw.ragkbdemo.agent.api.Continuation;
+
 import java.time.LocalDate;
 
 public record QaAskCommand(
@@ -8,7 +10,14 @@ public record QaAskCommand(
         String question,
         String jurisdictionCode,
         LocalDate asOfDate,
-        String sessionToken) {
+        String sessionToken,
+        boolean supportsAgentTrace,
+        Continuation continuation) {
+    public QaAskCommand(String sessionId, String clientRequestId, String question,
+                        String jurisdictionCode, LocalDate asOfDate, String sessionToken) {
+        this(sessionId, clientRequestId, question, jurisdictionCode, asOfDate, sessionToken, false, null);
+    }
+
     public QaAskCommand {
         sessionId = QaAskContracts.optional(sessionId);
         if (sessionId != null && !sessionId.matches("[0-9ABCDEFGHJKMNPQRSTVWXYZ]{26}")) {
@@ -21,6 +30,9 @@ public record QaAskCommand(
         if (!"CN".equalsIgnoreCase(jurisdictionCode)) throw new IllegalArgumentException("jurisdictionCode must be CN");
         jurisdictionCode = "CN";
         if (asOfDate == null) throw new IllegalArgumentException("asOfDate must not be null");
+        if (continuation != null && (!supportsAgentTrace || sessionId == null)) {
+            throw new IllegalArgumentException("continuation requires supportsAgentTrace and sessionId");
+        }
     }
 }
 
