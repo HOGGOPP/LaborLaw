@@ -1,0 +1,66 @@
+{
+  "reviewId": "01K00000000000000000000003",
+  "asOfDate": "2026-12-27",
+  "status": "INSUFFICIENT",
+  "overallLevel": null,
+  "summary": "缺少奖金附件，现有证据不足以作出判断。",
+  "clauses": [
+    {
+      "clauseId": "c1",
+      "title": "奖金发放条件",
+      "category": "REMUNERATION",
+      "paragraphIndex": 0,
+      "startOffset": 0,
+      "endOffset": 10,
+      "redactedExcerpt": "奖金发放条件见附件。",
+      "extractionConfidence": 0.98,
+      "mandatoryKey": "REMUNERATION"
+    }
+  ],
+  "issues": [
+    {
+      "issueId": "i1",
+      "clauseId": "c1",
+      "ruleId": "BONUS_TERMS",
+      "level": "MEDIUM",
+      "verificationStatus": "UNVERIFIED",
+      "reason": "缺少附件，无法核实奖金发放条件。",
+      "citationNos": [],
+      "suggestion": "请补充并核对奖金附件。",
+      "unverifiedReasonCode": "INSUFFICIENT_EVIDENCE"
+    }
+  ],
+  "citations": [],
+  "disclaimer": "本报告仅供参考，不构成正式法律意见。",
+  "review_trace": {
+    "version": 1,
+    "partial": false,
+    "stages": [
+      {
+        "name": "EXTRACT",
+        "status": "COMPLETED",
+        "elapsed_ms": 35,
+        "input_count": 1,
+        "output_count": 1,
+        "reason_code": null
+      },
+      {
+        "name": "REVIEW",
+        "status": "PARTIAL",
+        "elapsed_ms": 1320,
+        "input_count": 1,
+        "output_count": 1,
+        "reason_code": "INSUFFICIENT_EVIDENCE"
+      },
+      {
+        "name": "AUDIT",
+        "status": "COMPLETED",
+        "elapsed_ms": 25,
+        "input_count": 1,
+        "output_count": 0,
+        "reason_code": null
+      }
+    ],
+    "public_citation_nos": []
+  }
+}
