@@ -154,7 +154,13 @@ const agentTrace = computed(() => {
       }).filter(Boolean)
     : []
 
-  const missingCount = Array.isArray(raw.missing_params) ? raw.missing_params.length : 0
+  const missingCount = Array.isArray(raw.missing_params)
+    ? raw.missing_params.filter(param => (
+        param && typeof param === 'object'
+        && typeof param.item_id === 'string' && SAFE_ITEM_ID.test(param.item_id)
+        && typeof param.key === 'string' && param.key.trim()
+      )).length
+    : 0
   if (!routeLabel && !steps.length && !items.length && !missingCount && raw.partial !== true) return null
 
   return {
@@ -168,6 +174,7 @@ const agentTrace = computed(() => {
 })
 
 const isPartial = computed(() => props.result.status === 'COMPLETED' && agentTrace.value?.partial === true)
+const needsParams = computed(() => props.result.status === 'INSUFFICIENT' && (agentTrace.value?.missingCount ?? 0) > 0)
 </script>
 
 <template>
@@ -180,7 +187,17 @@ const isPartial = computed(() => props.result.status === 'COMPLETED' && agentTra
     <slot />
     <p v-if="!history && question" class="asked-question">{{ question }}</p>
 
-    <section v-if="result.status === 'INSUFFICIENT'" class="boundary" data-testid="qa-insufficient" role="status">
+    <section v-if="result.status === 'INSUFFICIENT' && needsParams"
+             class="boundary qa-boundary-params" data-testid="qa-insufficient" role="status">
+      <h4>{{ history ? '需要补充计算参数（历史记录只读）' : '需要补充计算参数' }}</h4>
+      <p v-if="history">
+        该次咨询待补充 {{ agentTrace.missingCount }} 项计算参数。历史记录仅作展示，请返回智能咨询重新提问以继续计算。
+      </p>
+      <p v-else>
+        当前问题涉及金额或期限核算，请补充下方 {{ agentTrace.missingCount }} 项关键参数后由服务端完成核验与计算。
+      </p>
+    </section>
+    <section v-else-if="result.status === 'INSUFFICIENT'" class="boundary" data-testid="qa-insufficient" role="status">
       <h4>现有法律依据不足，已主动拦截</h4>
       <p>知识库中的材料无法直接支持结论。为避免模型编造答案，系统已停止作答。</p>
       <p>可以补充所在地区、关键时间和劳动关系，或向当地主管部门核实最新规定。</p>
@@ -230,6 +247,7 @@ const isPartial = computed(() => props.result.status === 'COMPLETED' && agentTra
       </div>
     </template>
 
+    <slot name="param-form" />
     <p v-if="answer?.disclaimer && ['COMPLETED', 'INSUFFICIENT', 'REFUSED'].includes(result.status)"
        class="qa-disclaimer">{{ answer.disclaimer }}</p>
     <details v-if="['COMPLETED', 'INSUFFICIENT'].includes(result.status)" class="trace" translate="no">

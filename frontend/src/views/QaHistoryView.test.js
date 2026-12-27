@@ -545,4 +545,52 @@ describe('QaHistoryView', () => {
     expect(wrapper.find('[data-testid="qa-history-item"] form').exists()).toBe(false)
     expect(wrapper.find('[data-testid="qa-history-item"] input').exists()).toBe(false)
   })
+
+  it('keeps INSUFFICIENT AGENT calc_severance missing_params strictly read-only in history', async () => {
+    saveQaSession({ sessionId: SESSION_ID, sessionToken: TOKEN })
+    vi.spyOn(qaHistory, 'getQaSessionHistory').mockResolvedValue({
+      records: [{
+        answerId: 'WYFQPN8GHWXWJK2X68PJ1D8HZ6',
+        sequenceNo: 1,
+        question: '帮我算一下违法解除劳动合同赔偿金应该赔多少？',
+        status: 'INSUFFICIENT',
+        citations: [],
+        agent_trace: {
+          version: 1,
+          route: 'AGENT',
+          partial: false,
+          steps: [{ type: 'TOOL', item_id: 'i1', tool: 'calc_severance', elapsed_ms: 1 }],
+          items: [{ item_id: 'i1', status: 'MISSING_PARAMS', citation_nos: [] }],
+          missing_params: [
+            {
+              item_id: 'i1', tool: 'calc_severance', key: 'monthly_wage',
+              type: 'decimal', label: '月工资', required: true, format: 'money',
+              constraints: { min: 0, scale: 2 }
+            },
+            {
+              item_id: 'i1', tool: 'calc_severance', key: 'service_months',
+              type: 'integer', label: '工作月数', required: true, format: 'months',
+              constraints: { min: 0 }
+            }
+          ]
+        }
+      }],
+      total: 1,
+      current: 1,
+      size: 10,
+      pages: 1
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const notice = wrapper.get('[data-testid="qa-insufficient"]')
+    expect(notice.text()).toContain('需要补充计算参数（历史记录只读）')
+    expect(notice.text()).toContain('待补充 2 项计算参数')
+    expect(notice.text()).not.toContain('现有法律依据不足，已主动拦截')
+    expect(wrapper.get('[data-testid="qa-agent-trace"]').text()).toContain('待补参 2 项（历史记录只读）')
+    expect(wrapper.find('[data-testid="qa-param-form"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="qa-history-item"] form').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="qa-history-item"] input').exists()).toBe(false)
+  })
 })

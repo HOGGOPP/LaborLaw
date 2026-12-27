@@ -41,6 +41,8 @@
 .asked-question, .qa-disclaimer { color: var(--muted); font-size: 14px; }
 .asked-question { margin-top: -8px; }
 .conclusion, .boundary { background: var(--tint); padding: 18px 20px; border-radius: 10px; }
+.qa-boundary-params { padding: 12px 16px; }
+.qa-boundary-params h4 { margin-bottom: 4px; }
 .opinion h4 { font-size: 16px; margin-bottom: 9px; }
 .boundary h4 { color: inherit; }
 .boundary p + p { margin-top: 10px; }
@@ -153,9 +155,18 @@ blockquote {
 
 .qa-param-card {
   display: grid;
-  gap: 16px;
+  gap: 14px;
   border-color: var(--gold-line);
   background: linear-gradient(180deg, var(--insufficient-bg) 0%, var(--surface) 68px);
+}
+.opinion .qa-param-card {
+  padding: 14px 16px;
+  gap: 12px;
+  box-shadow: none;
+}
+.opinion .qa-param-group {
+  padding: 12px 14px;
+  gap: 10px;
 }
 .qa-param-head {
   display: flex;
