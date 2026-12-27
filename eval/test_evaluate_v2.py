@@ -83,6 +83,18 @@ class EvaluateV2DatasetTests(unittest.TestCase):
                 self.assertEqual('two_turn_continuation', case['executionMode'])
                 self.assertTrue(case['turn1']['expectedMissingParamKeys'])
                 self.assertTrue(case['turn2']['continuationParams'])
+                self.assertEqual(
+                    case['turn1']['expectedMissingParamKeys'],
+                    case['expectedMissingParamKeys'],
+                )
+                self.assertEqual(
+                    case['continuationParams'],
+                    case['turn2']['continuationParams'],
+                )
+                self.assertEqual(
+                    set(case['turn1']['expectedMissingParamKeys']),
+                    set(case['turn2']['continuationParams'].keys()),
+                )
                 self.assertFalse(case['turn2']['expectedPartial'])
                 self.assertEqual('COMPLETED', case['turn2']['expectedStatus'])
                 self.assertTrue(case['turn2']['expectedToolOutput'])
@@ -169,8 +181,72 @@ class EvaluateV2ExecutionTests(unittest.TestCase):
         self.assertNotIn('answerText', row['turn1'])
         self.assertNotIn('answerText', row['turn2'])
 
-    def test_a05_flags_continuation_key_mismatch_against_turn1_whitelist(self):
+    def test_a05_continuation_params_match_turn1_whitelist(self):
         case = next(c for c in select_cases(load_v2_dataset(), load_agent_dataset(), ['A05']))
+        calls = []
+
+        def mock_http(url, payload, headers, timeout):
+            calls.append((url, payload, headers))
+            if len(calls) == 1:
+                return 200, {
+                    'sessionId': '01J00000000000000000000002',
+                    'sessionToken': 'tok-2',
+                    'answerId': '01J00000000000000000000020',
+                    'status': 'INSUFFICIENT',
+                    'citations': [],
+                    'agent_trace': _safe_trace(
+                        partial=False,
+                        steps=[{'type': 'TOOL', 'item_id': 'i1', 'tool': 'calc_double_wage', 'elapsed_ms': 1}],
+                        items=[{'item_id': 'i1', 'status': 'MISSING_PARAMS', 'citation_nos': []}],
+                        missing_params=[
+                            {'item_id': 'i1', 'tool': 'calc_double_wage', 'key': 'monthly_wage', 'required': True},
+                            {'item_id': 'i1', 'tool': 'calc_double_wage', 'key': 'unpaid_months', 'required': True},
+                        ],
+                    ),
+                }, 50.0
+            self.assertEqual({
+                'parentAnswerId': '01J00000000000000000000020',
+                'itemId': 'i1',
+                'params': {'monthly_wage': '8000', 'unpaid_months': '2'},
+            }, payload['continuation'])
+            return 200, {
+                'sessionId': '01J00000000000000000000002',
+                'answerId': '01J00000000000000000000021',
+                'status': 'COMPLETED',
+                'model': 'glm-4.7',
+                'answer': {'conclusionSummary': '【服务端核算：未签书面劳动合同二倍工资差额，金额16000.00元，折算2个月】'},
+                'citations': [_cit(1, 82, 1)],
+                'context': [_ctx(1, 82, 1)],
+                'agent_trace': _safe_trace(
+                    partial=False,
+                    steps=[
+                        {'type': 'ROUTE', 'elapsed_ms': 1},
+                        {'type': 'RETRIEVE', 'item_id': 'i1', 'hit_count': 1, 'elapsed_ms': 25},
+                        {'type': 'TOOL', 'item_id': 'i1', 'tool': 'calc_double_wage', 'elapsed_ms': 2},
+                        {'type': 'VERIFY', 'item_id': 'i1', 'elapsed_ms': 4},
+                        {'type': 'GENERATE', 'item_id': 'i1', 'elapsed_ms': 120},
+                    ],
+                ),
+            }, 150.0
+
+        row = execute_case(case, requester=mock_http)
+        self.assertEqual(2, len(calls))
+        self.assertTrue(row['turn1ContractPassed'])
+        self.assertFalse(row['continuationKeyMismatch'])
+        self.assertTrue(row['twoTurnPassed'])
+        self.assertTrue(row['calcCheck']['matched'])
+        self.assertEqual('16000.00', row['calcCheck']['observed']['amount'])
+
+    def test_runner_flags_continuation_key_mismatch_against_turn1_whitelist(self):
+        base_case = next(c for c in select_cases(load_v2_dataset(), load_agent_dataset(), ['A05']))
+        synthetic_case = dict(base_case)
+        synthetic_case['continuationParams'] = {
+            'monthly_wage': '8000',
+            'start_date': '2024-01-01',
+            'end_date': '2024-03-31',
+        }
+        synthetic_case['turn2'] = dict(base_case['turn2'])
+        synthetic_case['turn2']['continuationParams'] = dict(synthetic_case['continuationParams'])
         step = {'count': 0}
 
         def mock_http(url, payload, headers, timeout):
@@ -194,7 +270,7 @@ class EvaluateV2ExecutionTests(unittest.TestCase):
                 }, 50.0
             return 400, {'status': 'FAILED', 'diagnosticCode': 'INVALID_PARAM'}, 10.0
 
-        row = execute_case(case, requester=mock_http)
+        row = execute_case(synthetic_case, requester=mock_http)
         self.assertTrue(row['continuationKeyMismatch'])
         self.assertEqual(['end_date', 'start_date'], row['continuationExtraKeys'])
         self.assertFalse(row['twoTurnPassed'])

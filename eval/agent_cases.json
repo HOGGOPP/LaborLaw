@@ -155,7 +155,7 @@
       "id": "A05",
       "category": "tool_calculation",
       "executionMode": "two_turn_continuation",
-      "tags": ["double_wage", "date_range", "leap_year", "two_turn_continuation"],
+      "tags": ["double_wage", "missing_params", "date_range_planned", "two_turn_continuation"],
       "question": "没签书面合同，请根据入职起止日期核算二倍工资差额是多少？",
       "expectedRoute": "AGENT",
       "expectedStatus": "COMPLETED",
@@ -164,11 +164,6 @@
       "expectedRule": "ART_82_DIFFERENCE_1_TO_11_MONTHS",
       "expectedMissingParamKeys": ["monthly_wage", "unpaid_months"],
       "continuationParams": {
-        "monthly_wage": "8000",
-        "start_date": "2024-01-01",
-        "end_date": "2024-03-31"
-      },
-      "fallbackContinuationParams": {
         "monthly_wage": "8000",
         "unpaid_months": "2"
       },
@@ -189,8 +184,7 @@
         "supportsAgentTrace": true,
         "continuationParams": {
           "monthly_wage": "8000",
-          "start_date": "2024-01-01",
-          "end_date": "2024-03-31"
+          "unpaid_months": "2"
         },
         "expectedStatus": "COMPLETED",
         "expectedPartial": false,
@@ -204,7 +198,7 @@
       },
       "legacyClientExpectedStatus": "INSUFFICIENT",
       "supportsAgentTrace": true,
-      "notes": "契约提示：MissingParamResolver 首轮无日期输入时默认发出 [monthly_wage, unpaid_months]；而本例 Turn 2 期望校验闰年日期区间 start_date/end_date（2024-01-01..2024-03-31 -> 2个月/16000.00）。M2-E 实机执行时若 ContinuationVerifier 严格拦截非 Turn 1 白名单键，runner 将显式记录 continuation_key_mismatch，或改用 fallbackContinuationParams 验证数值。"
+      "notes": "统一双轮契约：首轮无预解析日期输入时 MissingParamResolver 固定发出 [monthly_wage, unpaid_months]，二轮按白名单提交 monthly_wage=8000、unpaid_months=2 以通过 ContinuationVerifier，精确返回 16000.00（2个月）。后续扩展计划：待首轮支持日期区间白名单后，再单独覆盖闰年日期区间（start_date=2024-01-01, end_date=2024-03-31 -> 2个月/16000.00）。"
     },
     {
       "id": "A06",
