@@ -2,23 +2,39 @@ package com.laborlaw.ragkbdemo.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.agent.api.RequestBudget;
 import com.laborlaw.ragkbdemo.config.RagAiProperties;
 import com.laborlaw.ragkbdemo.exception.EsOperationException;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.assertj.core.util.Throwables;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.ProtocolException;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class EsIndexServiceTest {
     private String embeddingResponseBody =
@@ -99,6 +115,135 @@ class EsIndexServiceTest {
         assertThat(requests.get(requests.size() - 1).authorization()).isEqualTo("Bearer test-key");
     }
 
+
+    @ParameterizedTest
+    @CsvSource({"408,2", "429,2", "500,2", "599,2", "400,1", "401,1", "403,1", "404,1"})
+    void onlyRetriesTransientEmbeddingStatusesAndReportsSafeStatus(int status, int attempts) throws Exception {
+        startServerWithStatus(status);
+        EsIndexService service = embeddingService(HttpClient.newHttpClient());
+
+        assertThatThrownBy(() -> service.embedText("private input", RequestBudget.start(Duration.ofSeconds(5))))
+                .isInstanceOf(EsOperationException.class)
+                .hasMessageContaining("HTTP " + status)
+                .satisfies(ex -> assertThat(Throwables.getStackTrace(ex)).doesNotContain("private input", "private key"));
+        assertThat(requests).hasSize(attempts);
+    }
+
+    @Test
+    void retryReusesTheEmbeddingRequestIdAndNextStageGetsANewId() throws Exception {
+        List<String> ids = new java.util.concurrent.CopyOnWriteArrayList<>();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/embeddings", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            ids.add(exchange.getRequestHeaders().getFirst("X-Request-Id"));
+            respond(exchange, ids.size() == 1 ? 429 : 200, embeddingResponseBody);
+        });
+        server.start();
+        EsIndexService service = embeddingService(HttpClient.newHttpClient());
+        RequestBudget budget = RequestBudget.start(Duration.ofSeconds(5));
+
+        assertThat(service.embedText("question", budget)).containsExactly(1.0, 2.0, 3.0);
+        service.embedText("question", budget);
+
+        assertThat(ids).hasSize(3);
+        assertThat(ids.get(0)).isNotBlank().isEqualTo(ids.get(1)).isNotEqualTo(ids.get(2));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"privateInputToken", "{}", "{\"data\":[{\"embedding\":[1]}]}"})
+    void doesNotRetryMalformedOrWrongDimensionEmbeddings(String body) throws Exception {
+        embeddingResponseBody = body;
+        startServer(false);
+        EsIndexService service = embeddingService(HttpClient.newHttpClient());
+
+        assertThatThrownBy(() -> service.embedText("question", RequestBudget.start(Duration.ofSeconds(5))))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Failed to parse embedding response")
+                .satisfies(ex -> assertThat(Throwables.getStackTrace(ex)).doesNotContain("privateInputToken"));
+        assertThat(requests).hasSize(1);
+    }
+
+    @Test
+    void embeddingIoAndTimeoutFailuresShareOneRetryAndOneBudget() throws Exception {
+        HttpClient client = mock(HttpClient.class);
+        when(client.send(any(), any())).thenThrow(new HttpTimeoutException("private timeout"),
+                new IOException("private transport details"));
+        EsIndexService service = embeddingService(client);
+
+        assertThatThrownBy(() -> service.embedText("question", RequestBudget.start(Duration.ofSeconds(5))))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(ex -> assertThat(Throwables.getStackTrace(ex)).doesNotContain("private"));
+        var calls = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(client, times(2)).send(calls.capture(), any());
+        Duration first = calls.getAllValues().get(0).timeout().orElseThrow();
+        assertThat(first).isLessThanOrEqualTo(Duration.ofSeconds(5));
+        assertThat(calls.getValue().timeout().orElseThrow()).isLessThan(first);
+    }
+
+    @Test
+    void refusesTinyBudgetAndStopsBeforeUnaffordableEmbeddingRetry() throws Exception {
+        HttpClient client = mock(HttpClient.class);
+        EsIndexService service = embeddingService(client);
+        assertThatThrownBy(() -> service.embedText("question", RequestBudget.start(Duration.ofNanos(999_999))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("timed out");
+        verifyNoInteractions(client);
+
+        when(client.send(any(), any())).thenThrow(new IOException("private transport details"));
+        assertThatThrownBy(() -> service.embedText("question", RequestBudget.start(Duration.ofMillis(100))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("timed out");
+        verify(client).send(any(), any());
+    }
+
+    @Test
+    void embeddingNeverRetriesProtocolFailureOrInterruption() throws Exception {
+        HttpClient client = mock(HttpClient.class);
+        when(client.send(any(), any())).thenThrow(new ProtocolException("private details"),
+                new InterruptedException("private details"));
+        EsIndexService service = embeddingService(client);
+        RequestBudget budget = RequestBudget.start(Duration.ofMinutes(1));
+
+        assertThatThrownBy(() -> service.embedText("question", budget))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("protocol");
+        try {
+            assertThatThrownBy(() -> service.embedText("question", budget))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("interrupted");
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        var calls = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(client, times(2)).send(calls.capture(), any());
+        assertThat(calls.getValue().timeout()).contains(Duration.ofSeconds(15));
+    }
+
+    @Test
+    void legacyEmbeddingSendsOnceAndOmitsProviderTextOnFailure() throws Exception {
+        startServerWithStatus(503);
+        RagAiProperties properties = properties(baseUrl(), 3);
+        properties.getEmbedding().setBaseUrl(baseUrl() + "/v1");
+        EsIndexService service = new EsIndexService(properties, objectMapper);
+
+        assertThatThrownBy(() -> service.embedText("private input"))
+                .isInstanceOf(EsOperationException.class)
+                .hasMessageContaining("503")
+                .satisfies(ex -> assertThat(Throwables.getStackTrace(ex)).doesNotContain("private input", "private key"));
+        assertThat(requests).hasSize(1);
+    }
+
+    @Test
+    void invalidEmbeddingJsonDoesNotExposeProviderTextInCauseChain() throws Exception {
+        embeddingResponseBody = "privateInputToken";
+        startServer(false);
+        RagAiProperties properties = properties(baseUrl(), 3);
+        properties.getEmbedding().setBaseUrl(baseUrl() + "/v1");
+        EsIndexService service = new EsIndexService(properties, objectMapper);
+
+        assertThatThrownBy(() -> service.embedText("privateInputToken"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Failed to parse embedding response")
+                .satisfies(ex -> assertThat(Throwables.getStackTrace(ex)).doesNotContain("privateInputToken"));
+        assertThat(requests).hasSize(1);
+    }
 
     @Test
     void sendsConfiguredEmbeddingDimension() throws Exception {
@@ -266,7 +411,7 @@ class EsIndexServiceTest {
                     new String(requestBody, StandardCharsets.UTF_8),
                     exchange.getRequestHeaders().getFirst("Authorization")
             ));
-            respond(exchange, status, "{}");
+            respond(exchange, status, "private input and private key");
         });
         server.start();
     }
@@ -294,6 +439,14 @@ class EsIndexServiceTest {
         embedding.setDimension(dimension);
         properties.setEmbedding(embedding);
         return properties;
+    }
+
+    private EsIndexService embeddingService(HttpClient client) {
+        String url = server == null ? "http://127.0.0.1:1" : baseUrl();
+        RagAiProperties properties = properties(url, 3);
+        properties.getEmbedding().setBaseUrl(url + "/v1");
+        properties.getEmbedding().setApiKey("private key");
+        return new EsIndexService(properties, objectMapper, client);
     }
 
     private String baseUrl() {
