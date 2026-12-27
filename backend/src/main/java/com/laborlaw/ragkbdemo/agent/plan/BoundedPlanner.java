@@ -135,7 +135,9 @@ public final class BoundedPlanner implements Planner {
         ARREARS("欠薪|拖欠(?:劳动报酬|工资)|克扣工资|不发工资", "拖欠工资的支付责任和救济"),
         ARBITRATION("仲裁", "劳动争议仲裁申请条件和时效"),
         LEAVE("年休假|年假|产假", "劳动者休假条件和工资待遇"),
-        NON_COMPETE("竞业限制|竞业禁止", "竞业限制义务及补偿");
+        NON_COMPETE("竞业限制|竞业禁止", "竞业限制义务及补偿"),
+        MINIMUM_WAGE("最低工资(?:标准)?|社平工资|社会平均工资|地方(?:工资|最低工资)?标准",
+                "地方最低工资标准及适用条件");
 
         private final Pattern pattern;
         private final String query;
@@ -148,6 +150,10 @@ public final class BoundedPlanner implements Planner {
         String queryFor(String clause) {
             if (this == DISMISSAL && clause.contains("试用期")) {
                 return "试用期解除劳动合同的条件、经济补偿与违法解除赔偿";
+            }
+            if (this == MINIMUM_WAGE) {
+                String cleaned = clause.strip().replaceFirst("^(?:另外还?|还有一个|再问|同时还?|以及|并且)[,\\s]*", "");
+                return cleaned.isBlank() ? query : cleaned;
             }
             return query;
         }

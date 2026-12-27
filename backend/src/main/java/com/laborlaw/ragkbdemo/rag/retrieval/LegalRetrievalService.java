@@ -74,7 +74,8 @@ public class LegalRetrievalService {
         checkBudget(budget);
         List<Double> vector;
         try {
-            vector = embeddingGateway.embed(request.question());
+            vector = budget == null ? embeddingGateway.embed(request.question())
+                    : embeddingGateway.embed(request.question(), budget);
         } catch (RagRetrievalException ex) {
             return degradeOrRethrow(ex, budget);
         }
