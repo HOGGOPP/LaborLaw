@@ -97,7 +97,10 @@ class QaPersistenceMappingContractTest {
                 Map.entry("errorMessage", String.class)
         ));
         assertThat(fieldType(QaAnswer.class, "citationCoverage")).isEqualTo(BigDecimal.class);
-        assertFields(QaAnswer.class, Map.of("publicId", String.class));
+        assertFields(QaAnswer.class, Map.of(
+                "publicId", String.class,
+                "agentTrace", String.class
+        ));
         assertFields(AiPrompt.class, Map.ofEntries(
                 Map.entry("id", Long.class),
                 Map.entry("promptCode", String.class),

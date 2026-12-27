@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.laborlaw.ragkbdemo.agent.api.AgentTrace;
+import com.laborlaw.ragkbdemo.agent.api.Continuation;
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCitation;
@@ -65,6 +67,8 @@ public class QaAskPreparationService {
     private final PublicIdGenerator publicIdGenerator;
     private final ObjectMapper objectMapper;
     private final QaAskProperties properties;
+    private final AgentTraceCodec traceCodec;
+    private final ContinuationVerifier continuationVerifier;
 
     public QaAskPreparationService(
             TransactionTemplate transactionTemplate,
@@ -97,6 +101,8 @@ public class QaAskPreparationService {
         this.publicIdGenerator = publicIdGenerator;
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.traceCodec = new AgentTraceCodec(objectMapper);
+        this.continuationVerifier = new ContinuationVerifier(answerMapper, this.traceCodec);
     }
 
     public QaAskPreparation prepare(QaAskCommand command) {
@@ -152,7 +158,11 @@ public class QaAskPreparationService {
         if (existingQuestion != null) {
             session.setLastActiveAt(now);
             sessionMapper.updateById(session);
-            return existingPreparation(session, existingQuestion);
+            return existingPreparation(session, existingQuestion,
+                    command.supportsAgentTrace(), command.continuation());
+        }
+        if (command.continuation() != null) {
+            continuationVerifier.verify(session, command.continuation(), now);
         }
         return createPreparation(command, session, null, currentPrompt(), now);
     }
@@ -220,10 +230,15 @@ public class QaAskPreparationService {
                 session.getId(), session.getPublicId(), issuedToken,
                 question.getId(), assistant.getId(), answer.getId(), answer.getPublicId(),
                 run.getId(), prompt.version().getId(), prompt.version().getTemplateText(),
-                redactedQuestion, QaAskPreparation.Disposition.NEW, null);
+                redactedQuestion, QaAskPreparation.Disposition.NEW, null,
+                command.supportsAgentTrace(), command.continuation());
     }
 
-    private QaAskPreparation existingPreparation(QaSession session, QaMessage question) {
+    private QaAskPreparation existingPreparation(
+            QaSession session,
+            QaMessage question,
+            boolean supportsAgentTrace,
+            Continuation continuation) {
         QaAnswer answer = answerMapper.selectOne(new LambdaQueryWrapper<QaAnswer>()
                 .eq(QaAnswer::getQuestionMessageId, question.getId())
                 .last("LIMIT 1"));
@@ -250,33 +265,53 @@ public class QaAskPreparationService {
         QaAskPreparation.Disposition disposition = status == QaAnswerStatus.GENERATING
                 ? QaAskPreparation.Disposition.GENERATING
                 : QaAskPreparation.Disposition.TERMINAL;
-        QaAskResult result = restorePersistedResult(session, answer, run, status);
+        QaAskResult result = restorePersistedResult(session, answer, run, status, supportsAgentTrace);
         return new QaAskPreparation(
                 session.getId(), session.getPublicId(), null,
                 question.getId(), assistant.getId(), answer.getId(), answer.getPublicId(),
                 run.getId(), run.getPromptVersionId(), version.getTemplateText(),
-                question.getContentRedacted(), disposition, result);
+                question.getContentRedacted(), disposition, result,
+                supportsAgentTrace, continuation);
     }
 
     private QaAskResult restorePersistedResult(
             QaSession session,
             QaAnswer answer,
             AiGenerationRun run,
-            QaAnswerStatus status) {
+            QaAnswerStatus status,
+            boolean supportsAgentTrace) {
         try {
             if (status == QaAnswerStatus.GENERATING) {
                 return new QaAskResult(
                         session.getPublicId(), null, answer.getPublicId(), status,
-                        null, List.of(), List.of(), List.of(), null, List.of(), false, null);
+                        null, List.of(), List.of(), List.of(), null, List.of(), false, null, null);
+            }
+            if (!supportsAgentTrace && status == QaAnswerStatus.COMPLETED) {
+                AgentTrace persistedTrace = traceCodec.decode(answer.getAgentTrace());
+                if (persistedTrace != null && persistedTrace.partial()) {
+                    return new QaAskResult(
+                            session.getPublicId(), null, answer.getPublicId(), QaAnswerStatus.INSUFFICIENT,
+                            QaAnswerCompletionService.INSUFFICIENT_MESSAGE,
+                            List.of(), List.of(), List.of(),
+                            com.laborlaw.ragkbdemo.domain.qa.StructuredLegalAnswer.FIXED_DISCLAIMER,
+                            List.of(), false, null, null);
+                }
             }
             QaAskDiagnostic diagnostic = status == QaAnswerStatus.FAILED
                     ? persistedDiagnostic(run.getErrorCode()) : null;
+            List<QaAskCitation> citations = restoreCitations(answer.getId());
+            AgentTrace agentTrace = supportsAgentTrace
+                    ? traceCodec.decodeForAnswer(
+                            answer.getAgentTrace(),
+                            status,
+                            citations.stream().map(QaAskCitation::citationNo).toList())
+                    : null;
             return new QaAskResult(
                     session.getPublicId(), null, answer.getPublicId(), status,
                     answer.getConclusionSummary(), parseStringList(answer.getActionSteps()),
                     parseStringList(answer.getEvidenceChecklist()), parseStringList(answer.getCautions()),
-                    answer.getDisclaimerText(), restoreCitations(answer.getId()), status == QaAnswerStatus.FAILED,
-                    diagnostic == null ? null : diagnostic.name());
+                    answer.getDisclaimerText(), citations, status == QaAnswerStatus.FAILED,
+                    diagnostic == null ? null : diagnostic.name(), agentTrace);
         } catch (ApiOperationException exception) {
             throw exception;
         } catch (RuntimeException exception) {

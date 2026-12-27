@@ -1,5 +1,5 @@
 -- ARCHIVED HISTORICAL DESIGN SNAPSHOT - NOT CANONICAL OR COMPLETE
--- Flyway V1-V7 is the sole runtime schema authority.
+-- Flyway V1-V8 is the sole runtime schema authority.
 -- This destructive snapshot is for historical review only. Do not execute it.
 
 -- 设置客户端字符集

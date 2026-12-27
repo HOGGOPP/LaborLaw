@@ -23,7 +23,7 @@ flowchart TD
     API --> P{"问题策略允许？"}
     P -->|否| R["REFUSED · 安全拒答"]
     P -->|是| ES["Elasticsearch · 双路召回"]
-    DB["MySQL · Flyway V1–V7<br/>法规版本、片段、会话与引用"] -->|发布与向量索引| ES
+    DB["MySQL · Flyway V1–V8<br/>法规版本、片段、会话与引用"] -->|发布与向量索引| ES
     ES --> BM["BM25 关键词"]
     ES --> KN["kNN 向量"]
     KN --> G{"至少一个向量分数 ≥ 0.55？"}
@@ -116,7 +116,7 @@ notepad .local/dev.env.ps1
 
 - 脚本使用 MySQL 8.4.10 与 Elasticsearch 8.19.0。ES 磁盘剩余空间水位依次为 2gb、1gb、512mb，请预留超过 2 GB 可用空间。
 - 只运行 [Flyway 迁移](backend/src/main/resources/db/migration/)。[旧建表脚本](backend/db/init.sql) 仅供历史查阅，含删表语句，请勿执行。
-  > Flyway V1-V7 is the sole runtime schema authority.
+  > Flyway V1-V8 is the sole runtime schema authority.
   > `backend/db/init.sql` — Archived, incomplete, non-canonical historical design snapshot.
 - 本机模板使用 `embedding-3`（2048 维）、`glm-4.7` 与 `JSON_OBJECT`。导入端点仅供本地使用（local-only）。验证覆盖健康、索引、导入、问答与会话隔离，范围限于本机（not production validation）。
 - CORS 允许 `http://127.0.0.1:5173` 和 `http://localhost:5173`。

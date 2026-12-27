@@ -3,6 +3,9 @@ package com.laborlaw.ragkbdemo.service;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.agent.api.AgentTrace;
+import com.laborlaw.ragkbdemo.agent.api.MissingParam;
+import com.laborlaw.ragkbdemo.agent.api.ToolRegistry;
 import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
 import com.laborlaw.ragkbdemo.entity.QaAnswerCitation;
@@ -143,6 +146,65 @@ class QaSessionHistoryServiceTest {
         assertThatThrownBy(() -> service.page(SESSION_ID, RAW_TOKEN, 1, 101))
                 .isInstanceOf(ApiOperationException.class)
                 .hasMessage("Page parameters are invalid");
+    }
+
+    @Test
+    void restoresValidAgentTraceAndOmitsSensitiveFieldsFromHistoryVoJson() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        AgentTrace trace = new AgentTrace(
+                AgentTrace.Route.AGENT,
+                true,
+                List.of(new AgentTrace.Step(AgentTrace.StepType.RETRIEVE, "i1", null, 2, 10L)),
+                List.of(
+                        new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(1)),
+                        new AgentTrace.Item("i2", AgentTrace.ItemStatus.MISSING_PARAMS, List.of())),
+                List.of(new MissingParam("i2", ToolRegistry.Tool.CALC_DOUBLE_WAGE, MissingParam.Key.UNPAID_MONTHS, true)));
+        QaAnswer answer = answer(101L, 201L, "ANSWER_TRACE", "COMPLETED");
+        answer.setAgentTrace(new AgentTraceCodec(mapper).encode(trace));
+        when(sessionMapper.selectOne(any())).thenReturn(session(10L));
+        when(messageMapper.selectPage(any(), any())).thenReturn(pageOf(question(201L, 10L, 1, "redacted")));
+        when(answerMapper.selectList(any())).thenReturn(List.of(answer));
+        when(claimMapper.selectList(any())).thenReturn(List.of(claim(301L, 101L)));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation(301L, 1)));
+
+        PageVO<QaSessionHistoryItemVO> page = service.page(SESSION_ID, RAW_TOKEN, 1, 10);
+
+        QaSessionHistoryItemVO item = page.getRecords().get(0);
+        assertThat(item.agentTrace()).isEqualTo(trace);
+        String json = mapper.writeValueAsString(item);
+        assertThat(json)
+                .contains("\"agent_trace\"")
+                .contains("\"missing_params\"")
+                .doesNotContain("sessionToken")
+                .doesNotContain("chunkRefId")
+                .doesNotContain("documentVersionId")
+                .doesNotContain("continuation");
+    }
+
+    @Test
+    void degradesCorruptUnknownVersionAndMismatchedCitationTracesToNullInHistory() throws Exception {
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        QaAnswer unknownVersion = answer(101L, 201L, "ANSWER_V99", "COMPLETED");
+        unknownVersion.setAgentTrace("{\"version\":99,\"route\":\"AGENT\",\"partial\":false,\"steps\":[],\"items\":[]}");
+        QaAnswer corrupt = answer(102L, 202L, "ANSWER_BAD", "COMPLETED");
+        corrupt.setAgentTrace("{not-valid-json");
+        QaAnswer mismatchedCitation = answer(103L, 203L, "ANSWER_CITE", "COMPLETED");
+        mismatchedCitation.setAgentTrace(
+                "{\"version\":1,\"route\":\"AGENT\",\"partial\":false,\"steps\":[],\"items\":[{\"item_id\":\"i1\",\"status\":\"ANSWERED\",\"citation_nos\":[99]}]}");
+        when(sessionMapper.selectOne(any())).thenReturn(session(10L));
+        when(messageMapper.selectPage(any(), any())).thenReturn(pageOf(
+                question(201L, 10L, 3, "q3"),
+                question(202L, 10L, 2, "q2"),
+                question(203L, 10L, 1, "q1")));
+        when(answerMapper.selectList(any())).thenReturn(List.of(unknownVersion, corrupt, mismatchedCitation));
+        when(claimMapper.selectList(any())).thenReturn(List.of(claim(303L, 103L)));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation(303L, 1)));
+
+        PageVO<QaSessionHistoryItemVO> page = service.page(SESSION_ID, RAW_TOKEN, 1, 10);
+
+        assertThat(page.getRecords()).hasSize(3);
+        assertThat(page.getRecords()).allSatisfy(item -> assertThat(item.agentTrace()).isNull());
+        assertThat(mapper.writeValueAsString(page.getRecords().get(0))).doesNotContain("agent_trace");
     }
 
     @Test

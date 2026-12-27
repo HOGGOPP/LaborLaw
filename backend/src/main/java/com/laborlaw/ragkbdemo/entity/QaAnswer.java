@@ -27,6 +27,7 @@ public class QaAnswer {
     private String refusalCode;
     private String disclaimerText;
     private BigDecimal citationCoverage;
+    private String agentTrace;
     private LocalDateTime completedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

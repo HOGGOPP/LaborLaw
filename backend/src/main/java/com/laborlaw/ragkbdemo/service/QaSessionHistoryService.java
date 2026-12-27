@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.agent.api.AgentTrace;
+import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
 import com.laborlaw.ragkbdemo.entity.AiGenerationRun;
 import com.laborlaw.ragkbdemo.entity.QaAnswer;
 import com.laborlaw.ragkbdemo.entity.QaAnswerCitation;
@@ -46,6 +48,7 @@ public class QaSessionHistoryService {
     private final AiGenerationRunMapper generationRunMapper;
     private final QaSessionAccessVerifier sessionAccessVerifier;
     private final ObjectMapper objectMapper;
+    private final AgentTraceCodec traceCodec;
 
     public QaSessionHistoryService(
             QaSessionMapper sessionMapper,
@@ -64,6 +67,7 @@ public class QaSessionHistoryService {
         this.generationRunMapper = generationRunMapper;
         this.sessionAccessVerifier = sessionAccessVerifier;
         this.objectMapper = objectMapper;
+        this.traceCodec = new AgentTraceCodec(objectMapper);
     }
 
     public PageVO<QaSessionHistoryItemVO> page(
@@ -176,13 +180,34 @@ public class QaSessionHistoryService {
             String diagnosticCode) {
         String status = answer.getAnswerStatus();
         boolean degraded = "FAILED".equals(status);
+        List<QaSessionHistoryCitationVO> safeCitations = List.copyOf(citations);
+        AgentTrace agentTrace = decodeTrace(answer.getAgentTrace(), status, safeCitations);
         return new QaSessionHistoryItemVO(answer.getPublicId(), question.getSeqNo(),
                 question.getContentRedacted(), status,
                 new QaAskAnswerVO(answer.getConclusionSummary(), parseStringList(answer.getActionSteps()),
                         parseStringList(answer.getEvidenceChecklist()), parseStringList(answer.getCautions()),
                         answer.getDisclaimerText()),
-                List.copyOf(citations), degraded, degraded ? diagnosticCode : null,
-                question.getCreatedAt(), answer.getCompletedAt());
+                safeCitations, degraded, degraded ? diagnosticCode : null,
+                question.getCreatedAt(), answer.getCompletedAt(), agentTrace);
+    }
+
+    private AgentTrace decodeTrace(
+            String rawTrace,
+            String status,
+            List<QaSessionHistoryCitationVO> citations) {
+        if (rawTrace == null || rawTrace.isBlank() || status == null) {
+            return null;
+        }
+        QaAnswerStatus parsedStatus;
+        try {
+            parsedStatus = QaAnswerStatus.valueOf(status);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+        return traceCodec.decodeForAnswer(
+                rawTrace,
+                parsedStatus,
+                citations.stream().map(QaSessionHistoryCitationVO::citationNo).toList());
     }
 
     private QaSessionHistoryCitationVO toCitation(QaAnswerCitation citation) {

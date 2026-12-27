@@ -74,7 +74,7 @@ class QaGenerationRecoveryServiceTest {
         verify(answerMapper).update(isNull(), answerUpdateCaptor.capture());
         assertThat(answerUpdateCaptor.getValue().getSqlSegment()).contains("id", "answer_status");
         assertThat(answerUpdateCaptor.getValue().getParamNameValuePairs().values()).contains("GENERATING");
-        assertThat(answerUpdateCaptor.getValue().getSqlSet()).contains("answer_status", "refusal_code", "citation_coverage");
+        assertThat(answerUpdateCaptor.getValue().getSqlSet()).contains("answer_status", "refusal_code", "citation_coverage", "agent_trace");
         verify(runMapper, org.mockito.Mockito.times(2)).update(isNull(), runUpdateCaptor.capture());
         assertThat(runUpdateCaptor.getAllValues()).allSatisfy(update -> {
             assertThat(update.getSqlSegment()).contains("id", "status");
