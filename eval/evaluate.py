@@ -97,6 +97,77 @@ def check_citations(refs, trace):
                               for r in refs)
 
 
+AGENT_TRACE_ROUTES = {'FAST_PATH', 'AGENT'}
+AGENT_TRACE_STEP_TYPES = {'ROUTE', 'PLAN', 'RETRIEVE', 'TOOL', 'VERIFY', 'GENERATE', 'FALLBACK'}
+AGENT_TRACE_ITEM_STATUSES = {'ANSWERED', 'INSUFFICIENT', 'MISSING_PARAMS', 'REFUSED', 'FAILED'}
+AGENT_TRACE_TOOLS = {'calc_double_wage', 'calc_severance', 'calc_deadline'}
+AGENT_TRACE_FORBIDDEN_KEYS = {
+    'params', 'continuation', 'sessiontoken', 'session_token',
+    'chunkrefid', 'chunk_ref_id', 'documentversionid', 'document_version_id',
+    'question', 'redactedquestion', 'redacted_question', 'prompt',
+    'provideroutput', 'provider_output', 'errormessage', 'error_message',
+}
+
+
+def validate_agent_trace(agent_trace, public_citation_nos):
+    """Optional validator for v1 agent_trace payloads. Leaves v1 five-state checks untouched."""
+    if agent_trace is None:
+        return True
+    if not isinstance(agent_trace, dict):
+        return False
+    if agent_trace.get('version') != 1:
+        return False
+    if agent_trace.get('route') not in AGENT_TRACE_ROUTES:
+        return False
+    if not isinstance(agent_trace.get('partial'), bool):
+        return False
+    steps = agent_trace.get('steps')
+    items = agent_trace.get('items')
+    if not isinstance(steps, list) or not isinstance(items, list):
+        return False
+    def has_forbidden(node):
+        if isinstance(node, dict):
+            return any(str(k).lower() in AGENT_TRACE_FORBIDDEN_KEYS or has_forbidden(v)
+                       for k, v in node.items())
+        if isinstance(node, list):
+            return any(has_forbidden(v) for v in node)
+        return False
+    if has_forbidden(agent_trace):
+        return False
+    for step in steps:
+        if not isinstance(step, dict):
+            return False
+        if step.get('type') not in AGENT_TRACE_STEP_TYPES:
+            return False
+        elapsed = step.get('elapsed_ms')
+        if not isinstance(elapsed, int) or isinstance(elapsed, bool) or elapsed < 0:
+            return False
+        tool = step.get('tool')
+        if tool is not None and tool not in AGENT_TRACE_TOOLS:
+            return False
+    allowed = set(public_citation_nos or [])
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        if item.get('status') not in AGENT_TRACE_ITEM_STATUSES:
+            return False
+        cites = item.get('citation_nos')
+        if not isinstance(cites, list) or any(
+                not isinstance(c, int) or isinstance(c, bool) or c <= 0 or c not in allowed
+                for c in cites):
+            return False
+    missing = agent_trace.get('missing_params')
+    if missing is not None:
+        if not isinstance(missing, list):
+            return False
+        for m in missing:
+            if not isinstance(m, dict) or m.get('tool') not in AGENT_TRACE_TOOLS:
+                return False
+            if not isinstance(m.get('key'), str) or not isinstance(m.get('required'), bool):
+                return False
+    return True
+
+
 def qa_metrics(rows):
     done = [r for r in rows if r['status']=='COMPLETED']
     def accuracy(*states):
