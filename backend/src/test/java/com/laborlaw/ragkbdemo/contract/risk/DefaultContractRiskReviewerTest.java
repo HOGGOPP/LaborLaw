@@ -532,6 +532,87 @@ class DefaultContractRiskReviewerTest {
     }
 
     @Test
+    void slicesMultiParagraphArticle17AndOnlyAllowsParagraph2ForInterpretation1Article32() {
+        var art17Multi = hit(10, LAW, "第十七条", "中华人民共和国劳动合同法第十七条",
+                "第十七条 劳动合同应当具备以下条款： （一）用人单位的名称； （七）社会保险。 劳动合同除前款规定的必备条款外，可以约定其他事项。");
+        retrieval = (q, b) -> hits(art17Multi);
+        model = req -> confirm(req, "MISSING");
+        var missingResult = review(new ClauseExtractionResult(List.of(TRIAL),
+                List.of(MandatoryKey.SOCIAL_INSURANCE), List.of(), FULL, 0));
+        assertThat(missingResult.citations()).singleElement().satisfies(c -> {
+            assertThat(c.paragraphNo()).isOne();
+            assertThat(c.quote()).doesNotStartWith("第十七条").doesNotContain("劳动合同除前款规定");
+        });
+
+        String p2 = "企业停薪留职人员、未达到法定退休年龄的内退人员、下岗待岗人员"
+                + "以及企业经营性停产放长假人员，因与新的用工争议".replace("因与新的用工争议",
+                "因与新的用人单位发生用工争议而提起诉讼的，人民法院应当按劳动关系处理。");
+        var interp32 = hit(11, "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）", "第三十二条",
+                "最高人民法院关于审理劳动争议案件适用法律问题的解释（一）第三十二条",
+                "用人单位与其招用的已经依法享受养老保险待遇或者领取退休金的人员发生用工争议而提起诉讼的，人民法院应当按劳务关系处理。 " + p2);
+        retrieval = (q, b) -> hits(interp32);
+        checker = (c, d, p) -> {
+            assertThat(c.paragraphNo()).isEqualTo(2);
+            assertThat(c.quote()).isEqualTo(p2).doesNotContain("退休金");
+            return Verdict.VALID;
+        };
+        model = req -> confirm(req, "HIGH");
+        var rel = review(clause(1, DISPUTE_RESOLUTION, "内退人员重新受聘于甲方发生争议按劳务关系处理。"));
+        assertThat(rel.issues().get(0).verificationStatus()).isEqualTo(VERIFIED);
+        assertThat(rel.citations()).singleElement().satisfies(c -> assertThat(c.paragraphNo()).isEqualTo(2));
+
+        var art25 = hit(12, LAW, "第二十五条", "中华人民共和国劳动合同法第二十五条",
+                "第二十五条 除本法第二十二条和第二十三条规定的情形外，用人单位不得与劳动者约定由劳动者承担违约金。");
+        retrieval = (q, b) -> hits(art25);
+        checker = (c, d, p) -> Verdict.VALID;
+        var pen = review(clause(1, PENALTY, "乙方辞职须支付违约金。"));
+        assertThat(pen.citations()).singleElement().satisfies(c ->
+                assertThat(c.quote()).doesNotStartWith("第二十五条").startsWith("除本法第二十二条"));
+    }
+
+    @Test
+    void fallsBackToGroundedLlmWithDurationContextAndIgnoresBoilerplateInQueryCap() {
+        var penaltyHit = hit(20, LAW, "第二十五条", "第二十五条",
+                "除本法第二十二条和第二十三条规定的情形外，用人单位不得与劳动者约定由劳动者承担违约金。");
+        retrieval = (q, b) -> q.question().contains("第二十五条") ? hits(penaltyHit) : hits(ARTICLE_19);
+        var seenPrompt = new ConcurrentLinkedQueue<String>();
+        model = req -> {
+            seenPrompt.add(req.question());
+            return confirm(req, "HIGH");
+        };
+        facts = new LocalFacts(24, false, 6, null, new BigDecimal("88888"), null);
+        var result = review(new ClauseExtractionResult(List.of(
+                clause(1, PARTIES, "甲方：示例公司"),
+                clause(2, PARTIES, "乙方：示例人员"),
+                clause(3, OTHER, "其他说明事项"),
+                clause(4, PROBATION, "其中前六个月为试用期。"),
+                clause(5, PENALTY, "乙方在合同期满前主动辞职的，应按三个月工资向甲方支付违约金。")),
+                List.of(), List.of(), FULL, 0));
+        assertThat(result.issues().get(3).verificationStatus()).isEqualTo(VERIFIED);
+        assertThat(result.issues().get(4).verificationStatus()).isEqualTo(VERIFIED);
+        assertThat(seenPrompt).anyMatch(p -> p.contains("合同期限24个月") && !p.contains("88888"));
+    }
+
+    @Test
+    void prioritizesHighRiskTopicsWhenFullContractExceedsQueryCap() {
+        properties.setMaxQueries(2);
+        var queries = new ConcurrentLinkedQueue<String>();
+        retrieval = (q, b) -> {
+            queries.add(q.question());
+            return hits();
+        };
+        review(new ClauseExtractionResult(List.of(
+                clause(1, PARTIES, "甲方：示例公司"),
+                clause(2, CONFIDENTIALITY, "乙方保守商业秘密。"),
+                clause(3, WORK_CONTENT, "从事研发工作。"),
+                clause(4, PENALTY, "主动辞职须付违约金。"),
+                clause(5, PROBATION, "试用期六个月。")),
+                List.of(), List.of(), FULL, 0));
+        assertThat(queries).hasSize(2)
+                .allMatch(q -> q.contains("第十九条") || q.contains("第二十五条"));
+    }
+
+    @Test
     void indexMismatchCancelsTheOtherSearchImmediately() throws InterruptedException {
         var started = new CountDownLatch(1);
         var cancelled = new CountDownLatch(1);

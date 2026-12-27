@@ -275,6 +275,29 @@ class DefaultClauseExtractorTest {
     }
 
     @Test
+    void skipsDemoHeadersAndPrioritizesLaborProtectionAndTermPhrasing() {
+        String text = """
+                固定期限劳动合同书
+                虚构演示合同，非真实当事人信息
+                甲方：示例公司，住所：示例路一号，法定代表人：示例甲
+                乙方：示例乙，住址：示例巷二号，身份证号码：11010119900101123X
+                第一条 本次聘期八个月，自双方签字之日起履行。
+                第二条 工作内容为档案整理，工作地点为示例路一号。
+                第三条 每日工作八小时，享受带薪年休假。
+                第四条 月工资八千元。
+                第五条 双方依法缴纳社会保险。
+                第六条 提供符合国家要求的劳动条件、安全培训、劳动防护用品及职业危害防护措施。
+                签订日期：2026年12月20日
+                """;
+        var result = full(text);
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.missingCandidates()).isEmpty();
+        assertThat(result.clauses()).extracting(ContractClause::category)
+                .contains(TERM, LABOR_PROTECTION)
+                .doesNotContain(TRAINING);
+    }
+
+    @Test
     void neverStartsWorkWithLessThanOneMillisecondRemaining() {
         var input = input("其他约定另议。", Scope.FULL);
         var assisted = new DefaultClauseExtractor((data, shared) -> { throw new AssertionError(); });

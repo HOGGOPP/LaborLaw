@@ -322,6 +322,25 @@ class DefaultContractComplianceAuditorTest {
     }
 
     @Test
+    void pairedMandatoryKeysRequireBothHalvesToBePresent() {
+        var contentOnly = clause("c1", Category.WORK_CONTENT, "工作内容为核对发运单。");
+        var hoursOnly = clause("c2", Category.WORKING_HOURS, "实行标准工时，每日八小时。");
+        var extraction = new ClauseExtractionResult(List.of(contentOnly, hoursOnly),
+                List.of(MandatoryKey.WORK_CONTENT_AND_LOCATION, MandatoryKey.HOURS_AND_LEAVE), List.of(), FULL, 1);
+        var draft = result(List.of(
+                issue(null, "MISSING_WORK_CONTENT_AND_LOCATION", MISSING, 11),
+                issue(null, "MISSING_HOURS_AND_LEAVE", MISSING, 16)),
+                law(11, "第十七条", "劳动合同应当具备以下条款：（四）工作内容和工作地点；（五）工作时间和休息休假；"),
+                law(16, "第十七条", "劳动合同应当具备以下条款：（四）工作内容和工作地点；（五）工作时间和休息休假；"));
+        var report = audit(extraction, draft, VALIDATOR);
+        assertThat(report.issues()).extracting(ContractReviewIssue::verificationStatus)
+                .containsExactly(VERIFIED, VERIFIED);
+        assertThat(report.issues()).extracting(ContractReviewIssue::level)
+                .containsExactly(MISSING, MISSING);
+        assertThat(report.overallLevel()).isEqualTo(MISSING);
+    }
+
+    @Test
     void exhaustedBudgetAndTypedFailuresNeverReturnAnUnauditedDraft() {
         var draft = result(List.of(issue("c1", "PROBATION_LIMIT", HIGH, 4)), TRIAL_LAW);
         assertThatThrownBy(() -> auditor.audit("r1", DATE, full(TRIAL), draft, VALIDATOR,

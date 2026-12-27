@@ -21,31 +21,42 @@ record ReviewItem(int ordinal, ContractClause clause, MandatoryKey missing, Topi
     static final double MIN_CONFIDENCE = .8;
 
     enum Topic {
-        REQUIRED("劳动合同法第十七条 劳动合同应当具备以下条款", "请核对完整合同、补充协议和必备事项。"),
-        TERM("劳动合同法第十二条 劳动合同期限类型", "请补充合同期限类型与起止日期。"),
-        PROBATION_LIMIT("劳动合同法第十九条 试用期期限上限", "请核对合同期限、用工类型与试用期时长。"),
-        PROBATION_PAY("劳动合同法第二十条 试用期工资 最低工资标准", "请核对同岗位工资、合同工资和用人单位所在地当期最低工资标准。"),
-        WORK_CONTENT("劳动合同法第三十五条 变更工作内容 协商一致", "请补充岗位约定与变更协商记录。"),
-        WORK_LOCATION("劳动合同法第三十五条 变更工作地点 协商一致", "请核对约定的工作地点及协商变更记录。"),
-        WORKING_HOURS("劳动合同法第三十一条 加班费 强迫加班", "请核对工时制度、审批记录及加班安排。"),
-        LEAVE("劳动法第四十五条 带薪年休假", "请核对连续工作时间和休假记录。"),
-        PAY_TERMS("劳动合同法第十八条 劳动报酬约定不明确", "请补充薪酬附件、计薪规则和适用的当地最低工资标准。"),
-        SOCIAL_INSURANCE_WAIVER("劳动争议司法解释（二）第十九条 无需缴纳社会保险费 约定无效", "请核对参保约定、缴费记录及适用的司法解释。"),
-        LABOR_PROTECTION("劳动合同法第三十二条 劳动安全 防护", "请补充岗位危害与防护措施。"),
-        TRAINING("劳动合同法第二十二条 专项培训 服务期", "请补充专项培训协议、实际费用和服务期。"),
-        CONFIDENTIALITY("劳动合同法第二十三条 商业秘密 保密", "请核对涉密事项和保密义务范围。"),
-        NON_COMPETE_LIMIT("劳动合同法第二十四条 竞业限制期限", "请补充离职后竞业限制期限、适用人员和保密义务。"),
-        PENALTY("劳动合同法第二十五条 劳动者承担违约金", "请核对违约金触发条件、服务期和竞业限制约定。"),
-        TERMINATION("劳动合同法第三十七条 劳动者解除劳动合同", "请核对解除主体、事由及通知条件。"),
-        DISPUTE_RESOLUTION("劳动争议调解仲裁法第五条 申请仲裁", "请补充争议类型及解决程序。"),
-        OTHER("劳动合同法第二十六条 排除劳动者权利", "请补充约定背景及直接适用的法律依据。");
+        PROBATION_LIMIT(1, "劳动合同法第十九条 试用期期限上限", "请核对合同期限、用工类型与试用期时长。"),
+        PENALTY(1, "劳动合同法第二十五条 劳动者承担违约金", "请核对违约金触发条件、服务期和竞业限制约定。"),
+        NON_COMPETE_LIMIT(1, "劳动合同法第二十四条 竞业限制期限", "请补充离职后竞业限制期限、适用人员和保密义务。"),
+        NON_COMPETE_COMPENSATION(1, "劳动合同法第二十三条 劳动争议司法解释（一）第三十六条 竞业限制 经济补偿",
+                "请核对竞业限制适用人员、限制范围及离职后按月经济补偿约定。"),
+        TERMINATION(1, "劳动合同法第三十七条 劳动者解除劳动合同", "请核对解除主体、事由及通知条件。"),
+        WORK_INJURY(1, "工伤保险条例 劳动合同法 工伤 责任", "请核对工伤保险参保情况及工伤待遇法定责任。"),
+        SOCIAL_INSURANCE_WAIVER(1, "劳动争议司法解释（二）第十九条 无需缴纳社会保险费 约定无效", "请核对参保约定、缴费记录及适用的司法解释。"),
+        LABOR_PROTECTION(1, "劳动合同法第三十二条 劳动安全 防护", "请补充岗位危害与防护措施。"),
+        LABOR_RELATIONSHIP(1, "劳动争议司法解释（一）第三十二条 停薪留职 内退 劳动关系",
+                "请结合人员身份、是否达法定退休年龄及实际用工情况核对双方关系。"),
+        PAY_TERMS(2, "劳动合同法第十八条 劳动报酬约定不明确", "请补充薪酬附件、计薪规则和适用的当地最低工资标准。"),
+        PROBATION_PAY(2, "劳动合同法第二十条 试用期工资 最低工资标准", "请核对同岗位工资、合同工资和用人单位所在地当期最低工资标准。"),
+        WORKING_HOURS(2, "劳动合同法第三十一条 加班费 强迫加班", "请核对工时制度、审批记录及加班安排。"),
+        LEAVE(2, "劳动法第四十五条 带薪年休假", "请核对连续工作时间和休假记录。"),
+        TRAINING(2, "劳动合同法第二十二条 专项培训 服务期", "请补充专项培训协议、实际费用和服务期。"),
+        TERM(2, "劳动合同法第十二条 劳动合同期限类型", "请补充合同期限类型与起止日期。"),
+        WORK_CONTENT(2, "劳动合同法第三十五条 变更工作内容 协商一致", "请补充岗位约定与变更协商记录。"),
+        WORK_LOCATION(2, "劳动合同法第三十五条 变更工作地点 协商一致", "请核对约定的工作地点及协商变更记录。"),
+        DISPUTE_RESOLUTION(2, "劳动争议调解仲裁法第五条 申请仲裁", "请补充争议类型及解决程序。"),
+        CONFIDENTIALITY(3, "劳动合同法第二十三条 商业秘密 保密", "请核对涉密事项和保密义务范围。"),
+        REQUIRED(4, "劳动合同法第十七条 劳动合同应当具备以下条款", "请核对完整合同、补充协议和必备事项。"),
+        OTHER(5, "劳动合同法第二十六条 排除劳动者权利", "请补充约定背景及直接适用的法律依据。");
 
+        final int priority;
         final String query;
         final String followUp;
 
-        Topic(String query, String followUp) {
+        Topic(int priority, String query, String followUp) {
+            this.priority = priority;
             this.query = query;
             this.followUp = followUp;
+        }
+
+        boolean isLowPriorityBoilerplate() {
+            return this == REQUIRED || this == OTHER;
         }
 
         static Topic from(ContractClause c) {
@@ -56,8 +67,21 @@ record ReviewItem(int ordinal, ContractClause clause, MandatoryKey missing, Topi
                     if (text.matches("(?s).*试用期(?:间|内)?(?:的)?(?:工资|薪资|薪酬|待遇|月薪).*")) yield PROBATION_PAY;
                     yield c.category() == ContractClause.Category.PROBATION ? PROBATION_LIMIT : PAY_TERMS;
                 }
-                case SOCIAL_INSURANCE -> SOCIAL_INSURANCE_WAIVER;
-                case NON_COMPETE -> NON_COMPETE_LIMIT;
+                case SOCIAL_INSURANCE -> {
+                    if (text.contains("工伤") && !text.matches("(?s).*(?:无需缴纳|不缴纳|免缴|放弃缴纳).*")) yield WORK_INJURY;
+                    yield SOCIAL_INSURANCE_WAIVER;
+                }
+                case LABOR_PROTECTION -> text.contains("工伤") ? WORK_INJURY : LABOR_PROTECTION;
+                case NON_COMPETE -> {
+                    if (text.matches("(?s).*(?:经济补偿|补偿金|补偿|无偿).*")) yield NON_COMPETE_COMPENSATION;
+                    yield NON_COMPETE_LIMIT;
+                }
+                case DISPUTE_RESOLUTION, OTHER -> {
+                    if (text.matches("(?s).*(?:停薪留职|内退|下岗|退休|养老保险待遇|劳务关系|劳动关系|第三十二条).*")) {
+                        yield LABOR_RELATIONSHIP;
+                    }
+                    yield c.category() == ContractClause.Category.DISPUTE_RESOLUTION ? DISPUTE_RESOLUTION : OTHER;
+                }
                 default -> valueOf(c.category().name());
             };
         }

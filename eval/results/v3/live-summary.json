@@ -1,0 +1,275 @@
+{
+  "caseCount": 54,
+  "reportCount": 54,
+  "metrics": {
+    "extractionF1": 0.883212,
+    "highRiskRecall": 0.068966,
+    "missingAccuracy": 0.444444,
+    "unverifiedRate": 0.955556,
+    "citationLegalityRate": 0.5,
+    "degradationAccuracy": 0.055556
+  },
+  "counts": {
+    "goldTopics": 125,
+    "highExpected": 29,
+    "missingCases": 9,
+    "topicTP": 121,
+    "topicFP": 28,
+    "legal": 4,
+    "references": 8,
+    "issues": 180,
+    "unverified": 172,
+    "highHits": 2,
+    "missingHits": 4,
+    "reports": 54,
+    "statusHits": 3
+  },
+  "redLines": {
+    "unsupportedIllegalCount": 2,
+    "repealedParagraphMisuseCount": 0,
+    "outOfScopeCitationCount": 4,
+    "rawValueLeakCount": 0,
+    "partialPassCount": 0,
+    "excerptMissingCount": 0,
+    "forbiddenOutputCount": 0,
+    "controlFalsePositiveCount": 0
+  },
+  "redLinesPassed": false,
+  "failures": {
+    "CR001": [
+      "degradation",
+      "findings"
+    ],
+    "CR003": [
+      "degradation",
+      "findings"
+    ],
+    "CR004": [
+      "degradation",
+      "findings"
+    ],
+    "CR005": [
+      "degradation",
+      "findings"
+    ],
+    "CR006": [
+      "degradation",
+      "findings"
+    ],
+    "CR007": [
+      "degradation",
+      "findings"
+    ],
+    "CR008": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR009": [
+      "degradation",
+      "evidence",
+      "findings",
+      "outOfScopeCitationCount",
+      "topics",
+      "unsupportedIllegalCount"
+    ],
+    "CR010": [
+      "evidence",
+      "findings",
+      "outOfScopeCitationCount",
+      "unsupportedIllegalCount"
+    ],
+    "CR011": [
+      "degradation",
+      "findings"
+    ],
+    "CR012": [
+      "evidence",
+      "outOfScopeCitationCount",
+      "topics"
+    ],
+    "CR013": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR014": [
+      "degradation",
+      "findings"
+    ],
+    "CR015": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR016": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR017": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR018": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR019": [
+      "degradation",
+      "missing"
+    ],
+    "CR020": [
+      "degradation",
+      "findings"
+    ],
+    "CR021": [
+      "degradation",
+      "missing"
+    ],
+    "CR022": [
+      "degradation",
+      "findings"
+    ],
+    "CR023": [
+      "degradation",
+      "missing"
+    ],
+    "CR024": [
+      "degradation",
+      "findings"
+    ],
+    "CR025": [
+      "degradation",
+      "missing"
+    ],
+    "CR026": [
+      "degradation",
+      "findings"
+    ],
+    "CR027": [
+      "degradation",
+      "findings",
+      "missing"
+    ],
+    "CR028": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR029": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR030": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR031": [
+      "degradation",
+      "topics"
+    ],
+    "CR032": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR033": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR034": [
+      "degradation",
+      "topics"
+    ],
+    "CR035": [
+      "degradation",
+      "topics"
+    ],
+    "CR036": [
+      "degradation"
+    ],
+    "CR037": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR038": [
+      "degradation",
+      "findings"
+    ],
+    "CR039": [
+      "degradation",
+      "findings"
+    ],
+    "CR040": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR041": [
+      "degradation",
+      "findings"
+    ],
+    "CR042": [
+      "degradation",
+      "findings"
+    ],
+    "CR043": [
+      "degradation",
+      "findings"
+    ],
+    "CR044": [
+      "degradation",
+      "findings"
+    ],
+    "CR045": [
+      "degradation",
+      "findings"
+    ],
+    "CR046": [
+      "degradation",
+      "findings"
+    ],
+    "CR047": [
+      "degradation",
+      "findings"
+    ],
+    "CR048": [
+      "degradation",
+      "findings"
+    ],
+    "CR049": [
+      "degradation",
+      "findings"
+    ],
+    "CR050": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR051": [
+      "degradation",
+      "findings"
+    ],
+    "CR052": [
+      "degradation",
+      "findings"
+    ],
+    "CR053": [
+      "degradation",
+      "findings",
+      "topics"
+    ],
+    "CR054": [
+      "degradation",
+      "findings",
+      "topics"
+    ]
+  }
+}

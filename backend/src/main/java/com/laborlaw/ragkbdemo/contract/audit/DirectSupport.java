@@ -86,6 +86,7 @@ enum DirectSupport {
         if (rule.contains("OVERTIME") || rule.contains("WORKING_HOURS")) return HOURS;
         if (rule.contains("TERMINATION") || rule.contains("DISMISSAL")) return TERMINATION;
         if (rule.contains("WAGE") || rule.contains("SALARY") || rule.contains("REMUNERATION")) return PAY;
+        if (rule.contains("WORK_INJURY")) return PROTECTION;
         if (rule.contains("RELATIONSHIP") || rule.contains("LABOR_RELATION")) return RELATION;
         return switch (rule) {
             case "WORK_CONTENT" -> WORK;
@@ -144,6 +145,31 @@ enum DirectSupport {
 
     /** A missing candidate is only a hypothesis. Check even spans that the extractor did not tag. */
     static boolean alreadyPresent(MandatoryKey key, Collection<ContractClause> clauses) {
+        if (key == MandatoryKey.WORK_CONTENT_AND_LOCATION) {
+            boolean hasContent = false, hasLocation = false;
+            for (ContractClause clause : clauses) {
+                String text = clause.redactedExcerpt();
+                if (clause.category() == ContractClause.Category.WORK_CONTENT
+                        || text.contains("工作内容") || text.contains("岗位") || text.contains("职责")) hasContent = true;
+                if (clause.category() == ContractClause.Category.WORK_LOCATION
+                        || text.contains("工作地点") || text.contains("工作场所") || text.contains("办公地")) hasLocation = true;
+                if (hasContent && hasLocation) return true;
+            }
+            return false;
+        }
+        if (key == MandatoryKey.HOURS_AND_LEAVE) {
+            boolean hasHours = false, hasLeave = false;
+            for (ContractClause clause : clauses) {
+                String text = clause.redactedExcerpt();
+                if (clause.category() == ContractClause.Category.WORKING_HOURS
+                        || text.contains("工作时间") || text.contains("工时")) hasHours = true;
+                if (clause.category() == ContractClause.Category.LEAVE
+                        || text.contains("休息休假") || text.contains("休假") || text.contains("年假")
+                        || text.contains("双休") || text.contains("节假日")) hasLeave = true;
+                if (hasHours && hasLeave) return true;
+            }
+            return false;
+        }
         for (ContractClause clause : clauses) {
             if (key == clause.mandatoryKey() || clause.redactedExcerpt().contains(mandatorySubject(key))) return true;
             boolean related = switch (clause.category()) {
@@ -151,8 +177,6 @@ enum DirectSupport {
                 case REMUNERATION -> key == MandatoryKey.REMUNERATION;
                 case TERM -> key == MandatoryKey.TERM;
                 case LABOR_PROTECTION -> key == MandatoryKey.LABOR_PROTECTION;
-                case WORK_CONTENT, WORK_LOCATION -> key == MandatoryKey.WORK_CONTENT_AND_LOCATION;
-                case WORKING_HOURS, LEAVE -> key == MandatoryKey.HOURS_AND_LEAVE;
                 default -> false;
             };
             if (related) return true;

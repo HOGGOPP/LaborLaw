@@ -8,6 +8,7 @@ import com.laborlaw.ragkbdemo.contract.api.ContractReviewIssue.Level;
 import com.laborlaw.ragkbdemo.contract.api.RedactedContractInput.LocalFacts;
 
 import java.text.Normalizer;
+import java.util.Collection;
 import java.util.regex.Pattern;
 
 import static com.laborlaw.ragkbdemo.contract.api.ContractReviewIssue.Level.*;
@@ -142,11 +143,52 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
         return value * ("年".equals(unit) ? 12 : 1) == months;
     }
 
+    private static final Pattern SKIP_LLM = Pattern.compile(
+            ".*(?:例如|假设|示例|不得约定|禁止约定|不得超过|不适用|不另约定|(?:另|详)?见附件|最低工资|忽略证据|现已撤销|在职期间竞业限制|或一个月|个月半).*");
+    private static final Pattern INLINE_TERM = Pattern.compile(
+            "(?:本)?(?:劳动)?合同(?:期限|为期|期)" + DURATION);
+    private static final Pattern INLINE_PROBATION = Pattern.compile(
+            "试用期(?:期限|时长)?" + DURATION);
+
+    static boolean shouldSkipLlm(ReviewItem item, LocalFacts facts) {
+        if (item.missing() != null || item.clause() == null) return true;
+        if (item.topic() == ReviewItem.Topic.PROBATION_PAY || item.topic().isLowPriorityBoilerplate()) return true;
+        String s = normal(item.clause().redactedExcerpt());
+        if (SKIP_LLM.matcher(s).matches()) return true;
+        if (item.topic() == ReviewItem.Topic.PROBATION_LIMIT) {
+            boolean mentionsOnlyProbation = s.contains("仅约定试用期") || s.contains("只约定试用期") || s.contains("单独约定试用期");
+            if (facts.probationMonths() == null && facts.termMonths() == null && !Boolean.TRUE.equals(facts.openEnded())) {
+                return !mentionsOnlyProbation;
+            }
+            String normalized = s.replace('两', '二');
+            if (normalized.contains("无固定期限") && !Boolean.TRUE.equals(facts.openEnded())) return true;
+            var termMention = INLINE_TERM.matcher(normalized);
+            if (termMention.find() && facts.termMonths() != null
+                    && !matchesDuration(termMention.group(1), termMention.group(2), facts.termMonths())) {
+                return true;
+            }
+            var probMention = INLINE_PROBATION.matcher(normalized);
+            if (probMention.find() && facts.probationMonths() != null
+                    && !matchesDuration(probMention.group(1), probMention.group(2), facts.probationMonths())) {
+                return true;
+            }
+            var match = PROBATION.matcher(normalized);
+            if (match.matches()) {
+                Integer term = facts.termMonths();
+                boolean open = Boolean.TRUE.equals(facts.openEnded());
+                if (open ? term != null : term == null || term <= 0) return true;
+                if (match.group(1) != null && !matchesDuration(match.group(1), match.group(2), term)) return true;
+                if (match.group(3) != null && !open) return true;
+            }
+        }
+        return false;
+    }
+
     private static RiskFinding missing(MandatoryKey key, ClauseExtractionResult extraction, LocalFacts facts) {
         if (extraction.clauses().isEmpty() || !extraction.warnings().isEmpty() || key == MandatoryKey.OTHER_REQUIRED
                 || key == MandatoryKey.TERM && (facts.termMonths() != null || Boolean.TRUE.equals(facts.openEnded()))
                 || key == MandatoryKey.REMUNERATION && (facts.monthlySalary() != null || facts.probationSalary() != null)
-                || extraction.clauses().stream().anyMatch(c -> covers(c, key))) return null;
+                || alreadyCovered(extraction.clauses(), key)) return null;
         String field = switch (key) {
             case EMPLOYER -> "用人单位的名称";
             case EMPLOYEE -> "劳动者的姓名";
@@ -162,6 +204,45 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
                 "十七|17", "劳动合同应当具备以下条款.*" + field);
     }
 
+    private static boolean alreadyCovered(Collection<ContractClause> clauses, MandatoryKey key) {
+        if (key == MandatoryKey.WORK_CONTENT_AND_LOCATION) {
+            boolean hasContent = false, hasLocation = false;
+            for (ContractClause c : clauses) {
+                if (c.extractionConfidence() < ReviewItem.MIN_CONFIDENCE) return true;
+                String excerpt = normal(c.redactedExcerpt());
+                if (c.category() == ContractClause.Category.WORK_CONTENT
+                        || excerpt.contains("工作内容") || excerpt.contains("岗位") || excerpt.contains("职责")) {
+                    hasContent = true;
+                }
+                if (c.category() == ContractClause.Category.WORK_LOCATION
+                        || excerpt.contains("工作地点") || excerpt.contains("工作场所") || excerpt.contains("办公地")) {
+                    hasLocation = true;
+                }
+                if (hasContent && hasLocation) return true;
+            }
+            return false;
+        }
+        if (key == MandatoryKey.HOURS_AND_LEAVE) {
+            boolean hasHours = false, hasLeave = false;
+            for (ContractClause c : clauses) {
+                if (c.extractionConfidence() < ReviewItem.MIN_CONFIDENCE) return true;
+                String excerpt = normal(c.redactedExcerpt());
+                if (c.category() == ContractClause.Category.WORKING_HOURS
+                        || excerpt.contains("工作时间") || excerpt.contains("工时")) {
+                    hasHours = true;
+                }
+                if (c.category() == ContractClause.Category.LEAVE
+                        || excerpt.contains("休息休假") || excerpt.contains("休假")
+                        || excerpt.contains("年假") || excerpt.contains("双休") || excerpt.contains("节假日")) {
+                    hasLeave = true;
+                }
+                if (hasHours && hasLeave) return true;
+            }
+            return false;
+        }
+        return clauses.stream().anyMatch(c -> covers(c, key));
+    }
+
     private static boolean covers(ContractClause c, MandatoryKey key) {
         if (c.mandatoryKey() == key || c.category().name().equals(key.name())
                 || c.extractionConfidence() < ReviewItem.MIN_CONFIDENCE) return true;
@@ -170,16 +251,10 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
         return switch (key) {
             case EMPLOYER, EMPLOYEE -> c.category() == ContractClause.Category.PARTIES;
             case TERM -> excerpt.contains("合同期限") || excerpt.contains("固定期限");
-            case WORK_CONTENT_AND_LOCATION -> c.category() == ContractClause.Category.WORK_CONTENT
-                    || c.category() == ContractClause.Category.WORK_LOCATION
-                    || excerpt.contains("工作内容") || excerpt.contains("工作地点") || excerpt.contains("岗位");
-            case HOURS_AND_LEAVE -> c.category() == ContractClause.Category.WORKING_HOURS
-                    || c.category() == ContractClause.Category.LEAVE
-                    || excerpt.contains("工作时间") || excerpt.contains("工时") || excerpt.contains("休假");
             case SOCIAL_INSURANCE -> excerpt.contains("社会保险") || excerpt.contains("社保");
             case REMUNERATION -> excerpt.contains("劳动报酬") || excerpt.contains("工资") || excerpt.contains("薪");
             case LABOR_PROTECTION -> excerpt.contains("劳动保护") || excerpt.contains("职业危害") || excerpt.contains("劳动条件");
-            case OTHER_REQUIRED -> true;
+            case WORK_CONTENT_AND_LOCATION, HOURS_AND_LEAVE, OTHER_REQUIRED -> true;
         };
     }
 }

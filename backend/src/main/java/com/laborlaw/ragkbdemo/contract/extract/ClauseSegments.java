@@ -26,7 +26,11 @@ final class ClauseSegments {
     private static final Pattern NUMBER_ONLY = Pattern.compile(" *(?:第 *" + NUM + " *[条章节款]|"
             + NUM + "[、.．]|[（(]" + NUM + "[）)]|#{1,6}) *");
     private static final Pattern SEPARATOR = Pattern.compile("[，,]");
-    private static final Pattern HEADER = Pattern.compile("(?:#{1,6} *)?(?:劳动)?合同(?:书|范本)?");
+    private static final Pattern HEADER = Pattern.compile(
+            "(?:#{1,6} *)?(?:(?:固定期限|无固定期限|标准|通用|全日制|非全日制)?(?:劳动)?合同(?:书|范本)?"
+                    + "|(?:虚构|示例|演示|样本|模拟).{0,10}(?:合同|文本|信息|仅供参考)"
+                    + "|(?:签订|签署|签约)日期[：:].*"
+                    + "|(?:本合同)?一式[两二]份.*)");
     private static final Pattern HEADING = Pattern.compile("(?:第" + NUM + "[条章节]|#{1,6}|【|" + NUM + "[、.．])[^，,。；;：:]{1,20}");
     private static final Pattern TITLE_ONLY = Pattern.compile("【[^】]{1,24}】|(?:#{1,6} +)?(?:" + LABEL + ")");
     private static final Pattern UNCERTAIN = Pattern.compile(
