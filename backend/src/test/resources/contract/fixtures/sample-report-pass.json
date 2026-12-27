@@ -1,0 +1,82 @@
+{
+  "reviewId": "01K00000000000000000000002",
+  "asOfDate": "2026-12-27",
+  "status": "COMPLETED",
+  "overallLevel": "PASS",
+  "summary": "所提供片段的试用期期限符合上限要求，未审查其他事项。",
+  "clauses": [
+    {
+      "clauseId": "c1",
+      "title": "合同期限与试用期",
+      "category": "PROBATION",
+      "paragraphIndex": 0,
+      "startOffset": 0,
+      "endOffset": 17,
+      "redactedExcerpt": "本合同期限为两年，试用期为一个月。",
+      "extractionConfidence": 0.98,
+      "mandatoryKey": "TERM"
+    }
+  ],
+  "issues": [
+    {
+      "issueId": "i1",
+      "clauseId": "c1",
+      "ruleId": "PROBATION_LIMIT",
+      "level": "PASS",
+      "verificationStatus": "VERIFIED",
+      "reason": "两年期合同约定一个月试用期，未超过期限上限。",
+      "citationNos": [
+        1
+      ],
+      "suggestion": "保留期限约定，并核对是否曾约定过试用期。",
+      "unverifiedReasonCode": null
+    }
+  ],
+  "citations": [
+    {
+      "citationNo": 1,
+      "sourceTitle": "中华人民共和国劳动合同法",
+      "sourceLabel": "劳动合同法第十九条第一款",
+      "articleNo": "第十九条",
+      "paragraphNo": 1,
+      "quote": "劳动合同期限一年以上不满三年的，试用期不得超过二个月",
+      "documentVersionId": 1001,
+      "effectiveDate": "2013-07-01",
+      "relevanceScore": 0.93
+    }
+  ],
+  "disclaimer": "本报告仅供参考，不构成正式法律意见。",
+  "review_trace": {
+    "version": 1,
+    "partial": false,
+    "stages": [
+      {
+        "name": "EXTRACT",
+        "status": "COMPLETED",
+        "elapsed_ms": 35,
+        "input_count": 1,
+        "output_count": 1,
+        "reason_code": null
+      },
+      {
+        "name": "REVIEW",
+        "status": "COMPLETED",
+        "elapsed_ms": 1320,
+        "input_count": 1,
+        "output_count": 1,
+        "reason_code": null
+      },
+      {
+        "name": "AUDIT",
+        "status": "COMPLETED",
+        "elapsed_ms": 25,
+        "input_count": 1,
+        "output_count": 1,
+        "reason_code": null
+      }
+    ],
+    "public_citation_nos": [
+      1
+    ]
+  }
+}
