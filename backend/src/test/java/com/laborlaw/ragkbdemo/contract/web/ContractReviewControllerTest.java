@@ -189,6 +189,12 @@ class ContractReviewControllerTest {
                     .andExpect(content().contentTypeCompatibleWith(APPLICATION_JSON))
                     .andReturn().getResponse().getContentAsString(UTF_8);
             var expected = mapper.createObjectNode().put("code", 0).put("message", "success");
+            // PublicIssueSerializer (@JsonComponent) suppresses placeholder level on UNVERIFIED issues.
+            for (var issue : fixture.path("issues")) {
+                if ("UNVERIFIED".equals(issue.path("verificationStatus").asText())) {
+                    ((ObjectNode) issue).putNull("level");
+                }
+            }
             expected.set("data", fixture);
             assertThat(mapper.readTree(body)).isEqualTo(expected);
             assertThat(body).doesNotContain(SECRET, DRAFT);

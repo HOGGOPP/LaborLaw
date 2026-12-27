@@ -16,7 +16,11 @@ import { getHealthStatus } from './api/http'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import QaConsultView from './views/QaConsultView.vue'
 import QaHistoryView from './views/QaHistoryView.vue'
+import probationSample from './samples/contract/probation.txt?raw'
+import missingSample from './samples/contract/missing.txt?raw'
+import controlSample from './samples/contract/control.txt?raw'
 
+const ContractReviewView = defineAsyncComponent(() => import('./views/ContractReviewView.vue'))
 const KnowledgeDocsView = defineAsyncComponent(() => import('./views/KnowledgeDocsView.vue'))
 const KnowledgeSourcesView = defineAsyncComponent(() => import('./views/KnowledgeSourcesView.vue'))
 
@@ -25,17 +29,23 @@ const collapsed = ref(false)
 const consult = ref()
 const workspace = ref()
 const health = ref({ status: 'checking', text: '正在检查服务…' })
-const reviewText = ref('合同约定：乙方试用期为六个月，试用期工资为正式工资的70%。甲方可根据经营需要随时解除劳动合同。')
+
+const contractSamples = [
+  { label: '样例 A（两年期）', text: probationSample },
+  { label: '样例 B（一年半）', text: missingSample },
+  { label: '样例 C（三年期）', text: controlSample }
+]
 
 const showDemoModules = import.meta.env.VITE_SHOW_DEMO_MODULES === 'true'
+const contractReviewEnabled = import.meta.env.VITE_CONTRACT_REVIEW_ENABLED === 'true'
 const navItems = [
   { key: 'consult', label: '智能咨询', icon: ChatDotRound },
-  { key: 'review', label: '合同审查', icon: DocumentChecked, preview: true },
+  { key: 'review', label: '合同审查', icon: DocumentChecked, enabled: contractReviewEnabled },
   { key: 'sources', label: '法律依据库', icon: Collection },
   { key: 'history', label: '问答历史', icon: Clock },
   { key: 'feedback', label: '反馈处理', icon: Warning, preview: true },
   { key: 'admin', label: '知识库管理', icon: FolderOpened }
-].filter(item => showDemoModules || !item.preview)
+].filter(item => (item.enabled ?? true) && (showDemoModules || !item.preview))
 
 const currentPage = computed(() => navItems.find(item => item.key === activeView.value))
 
@@ -135,32 +145,10 @@ onUnmounted(() => window.removeEventListener('hashchange', syncPage))
         @open-history="navigate('history')"
       />
 
-      <section v-if="showDemoModules && activeView === 'review'" class="split-view">
-        <section class="panel">
-          <p class="eyebrow">合同条款审查</p>
-          <h3>粘贴条款，辅助识别明显风险点</h3>
-          <el-input v-model="reviewText" type="textarea" :rows="12" resize="none" />
-        </section>
-        <section class="panel review-result">
-          <div
-            class="review-demo-notice"
-            data-testid="contract-review-demo"
-            role="status"
-          >
-            <strong>静态演示</strong><span>未连接合同审查后端</span>
-          </div>
-          <p class="eyebrow">静态演示结果</p>
-          <h3>总体风险等级：中高</h3>
-          <div class="risk-card">
-            <el-tag type="danger">试用期风险</el-tag>
-            <p>六个月试用期需要结合劳动合同期限判断是否合法，试用期工资比例也应核对最低工资和约定工资要求。</p>
-          </div>
-          <div class="risk-card">
-            <el-tag type="warning">解除条款风险</el-tag>
-            <p>“随时解除劳动合同”表述过宽，建议改为符合法定解除条件的具体场景。</p>
-          </div>
-        </section>
-      </section>
+      <ContractReviewView
+        v-if="contractReviewEnabled && activeView === 'review'"
+        :samples="contractSamples"
+      />
 
       <KnowledgeSourcesView v-else-if="activeView === 'sources'" />
 

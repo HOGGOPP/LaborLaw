@@ -138,20 +138,49 @@ describe('App', () => {
     expect(unmounted).not.toHaveBeenCalled()
   })
 
-  it('labels contract review output as a disconnected static demonstration', async () => {
+  it('only shows feedback preview when VITE_SHOW_DEMO_MODULES is enabled', async () => {
     vi.stubEnv('VITE_SHOW_DEMO_MODULES', 'true')
     const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
 
     await flushPromises()
+    expect(wrapper.findAll('.nav-item span').map(item => item.text())).toEqual([
+      '智能咨询', '法律依据库', '问答历史', '反馈处理', '知识库管理'
+    ])
     wrapper.vm.activeView = 'review'
     await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="contract-review"]').exists()).toBe(false)
+    expect(wrapper.find('.review-result').exists()).toBe(false)
+    wrapper.vm.activeView = 'feedback'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.placeholder-panel').exists()).toBe(true)
+  })
 
-    expect(wrapper.findAll('.nav-item')).toHaveLength(6)
-    expect(wrapper.get('.nav-list').text()).toContain('反馈处理')
-    const notice = wrapper.get('[data-testid="contract-review-demo"]')
-    expect(notice.text()).toContain('静态演示')
-    expect(notice.text()).toContain('未连接合同审查后端')
-    expect(wrapper.text()).toContain('静态演示结果')
+  it('mounts ContractReviewView only when VITE_CONTRACT_REVIEW_ENABLED is enabled', async () => {
+    vi.stubEnv('VITE_CONTRACT_REVIEW_ENABLED', 'true')
+    const wrapper = mount(App, { global: { plugins: [ElementPlus] } })
+
+    await flushPromises()
+    expect(wrapper.findAll('.nav-item span').map(item => item.text())).toEqual([
+      '智能咨询', '合同审查', '法律依据库', '问答历史', '知识库管理'
+    ])
+    expect(wrapper.get('.nav-list').text()).not.toContain('反馈处理')
+
+    location.hash = '#/review'
+    window.dispatchEvent(new Event('hashchange'))
+    await flushPromises()
+
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="contract-review"]').exists()).toBe(true))
+    const sampleButtons = wrapper.findAll('.cr-samples button')
+    expect(sampleButtons).toHaveLength(3)
+    await sampleButtons[0].trigger('click')
+    expect(wrapper.get('[data-testid="contract-text"]').element.value).toContain('虚构演示合同')
+    expect(wrapper.text()).not.toContain('静态演示结果')
+    expect(wrapper.find('.cr-report').exists()).toBe(false)
+
+    location.hash = '#/consult'
+    window.dispatchEvent(new Event('hashchange'))
+    await flushPromises()
+    expect(wrapper.get('[aria-current="page"]').text()).toBe('智能咨询')
   })
 
 

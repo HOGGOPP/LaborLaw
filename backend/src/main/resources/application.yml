@@ -52,6 +52,9 @@ rag:
     bm25-long-query-enabled: ${RAG_AGENT_BM25_LONG_QUERY_ENABLED:false}
     bm25-long-query-threshold: ${RAG_AGENT_BM25_LONG_QUERY_THRESHOLD:80}
     bm25-long-query-min-match-percent: ${RAG_AGENT_BM25_LONG_QUERY_MIN_MATCH_PERCENT:30}
+  # Contract review requires RAG_AI_KNOWLEDGE_INDEX=legal_knowledge_index_v2 when enabled.
+  contract-review:
+    enabled: ${RAG_CONTRACT_REVIEW_ENABLED:false}
   retrieval:
     mode: ${RAG_RETRIEVAL_MODE:hybrid}
     max-chunks-per-version: ${RAG_RETRIEVAL_MAX_CHUNKS_PER_VERSION:3}
