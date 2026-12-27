@@ -1,10 +1,10 @@
 [
-  {"key":"labor-contract-law","file":"LaborContractLaw.json","title":"中华人民共和国劳动合同法","docType":"LAW","topics":"劳动合同","effectiveStatus":"EFFECTIVE"},
-  {"key":"labor-law","file":"LaborLaw.json","title":"中华人民共和国劳动法","docType":"LAW","topics":"劳动关系","effectiveStatus":"EFFECTIVE"},
-  {"key":"labor-dispute-arbitration","file":"LawonMediationandArbitrationofLaborDisputes.json","title":"中华人民共和国劳动争议调解仲裁法","docType":"LAW","topics":"调解,仲裁","effectiveStatus":"EFFECTIVE"},
-  {"key":"labor-contract-regulation","file":"Regulation.json","title":"中华人民共和国劳动合同法实施条例","docType":"REGULATION","topics":"劳动合同,实施条例","effectiveStatus":"EFFECTIVE"},
-  {"key":"work-injury-insurance","file":"RegulationsonWorkInjuryInsurance.json","title":"工伤保险条例","docType":"REGULATION","topics":"工伤保险","effectiveStatus":"EFFECTIVE"},
-  {"key":"social-insurance-law","file":"TheSocialInsuranceLaw.json","title":"中华人民共和国社会保险法","docType":"LAW","topics":"社会保险","effectiveStatus":"EFFECTIVE"},
-  {"key":"labor-dispute-interpretation-1","file":"explanation1.json","title":"劳动争议司法解释资料一","docType":"JUDICIAL_INTERPRETATION","topics":"劳动争议,司法解释","effectiveStatus":"EFFECTIVE"},
-  {"key":"labor-dispute-interpretation-2","file":"explanation2.json","title":"劳动争议司法解释资料二","docType":"JUDICIAL_INTERPRETATION","topics":"劳动争议,司法解释","effectiveStatus":"EFFECTIVE"}
+  {"key":"labor-contract-law","file":"LaborContractLaw.json","title":"中华人民共和国劳动合同法","docType":"LAW","topics":"劳动合同","effectiveStatus":"EFFECTIVE","versionLabel":"2012-amend","publishedDate":"2012-12-28","effectiveFrom":"2013-07-01","effectiveTo":null},
+  {"key":"labor-law","file":"LaborLaw.json","title":"中华人民共和国劳动法","docType":"LAW","topics":"劳动关系","effectiveStatus":"EFFECTIVE","versionLabel":"2018-amend","publishedDate":"2018-12-29","effectiveFrom":"2018-12-29","effectiveTo":null},
+  {"key":"labor-dispute-arbitration","file":"LawonMediationandArbitrationofLaborDisputes.json","title":"中华人民共和国劳动争议调解仲裁法","docType":"LAW","topics":"调解,仲裁","effectiveStatus":"EFFECTIVE","versionLabel":"2007","publishedDate":"2007-12-29","effectiveFrom":"2008-05-01","effectiveTo":null},
+  {"key":"labor-contract-regulation","file":"Regulation.json","title":"中华人民共和国劳动合同法实施条例","docType":"REGULATION","topics":"劳动合同,实施条例","effectiveStatus":"EFFECTIVE","versionLabel":"2008","publishedDate":"2008-09-18","effectiveFrom":"2008-09-18","effectiveTo":null},
+  {"key":"work-injury-insurance","file":"RegulationsonWorkInjuryInsurance.json","title":"工伤保险条例","docType":"REGULATION","topics":"工伤保险","effectiveStatus":"EFFECTIVE","versionLabel":"2010-rev","publishedDate":"2010-12-20","effectiveFrom":"2011-01-01","effectiveTo":null},
+  {"key":"social-insurance-law","file":"TheSocialInsuranceLaw.json","title":"中华人民共和国社会保险法","docType":"LAW","topics":"社会保险","effectiveStatus":"EFFECTIVE","versionLabel":"2018-amend","publishedDate":"2018-12-29","effectiveFrom":"2018-12-29","effectiveTo":null},
+  {"key":"labor-dispute-interpretation-1","file":"explanation1.json","title":"劳动争议司法解释资料一","docType":"JUDICIAL_INTERPRETATION","topics":"劳动争议,司法解释","effectiveStatus":"EFFECTIVE","versionLabel":"2020-26","publishedDate":"2020-12-29","effectiveFrom":"2021-01-01","effectiveTo":null},
+  {"key":"labor-dispute-interpretation-2","file":"explanation2.json","title":"劳动争议司法解释资料二","docType":"JUDICIAL_INTERPRETATION","topics":"劳动争议,司法解释","effectiveStatus":"EFFECTIVE","versionLabel":"2025-12","publishedDate":"2025-07-31","effectiveFrom":"2025-09-01","effectiveTo":null}
 ]

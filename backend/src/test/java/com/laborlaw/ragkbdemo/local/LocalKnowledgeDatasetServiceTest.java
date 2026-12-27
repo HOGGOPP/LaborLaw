@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -317,6 +318,35 @@ class LocalKnowledgeDatasetServiceTest {
                 .doesNotContain("provider credential leaked");
         assertThat(results.get(1).status()).isEqualTo("SUCCEEDED");
         verify(ingestion).importLegacy(7L);
+    }
+
+    @Test
+    void forwardsVersionMetadataToIngestionWhenPresent() throws IOException {
+        writeArticle("meta.json", "第一条 正文");
+        LocalKnowledgeManifest.Entry withMeta = new LocalKnowledgeManifest.Entry(
+                "work-injury-insurance",
+                "meta.json",
+                "工伤保险条例",
+                "REGULATION",
+                "工伤保险",
+                "EFFECTIVE",
+                "2010-rev",
+                LocalDate.of(2010, 12, 20),
+                LocalDate.of(2011, 1, 1),
+                null);
+        LegalDocumentMapper mapper = statefulMapper(new AtomicReference<>(), 99L);
+        LegacyKnowledgeIngestionService ingestion = mock(LegacyKnowledgeIngestionService.class);
+        when(ingestion.importLegacy(99L, withMeta.versionMetadata()))
+                .thenReturn(successfulView(99L));
+
+        List<LocalKnowledgeImportVO> results =
+                service(List.of(withMeta), mapper, ingestion).importAll(dataRoot);
+
+        assertThat(results).singleElement()
+                .extracting(LocalKnowledgeImportVO::status)
+                .isEqualTo("SUCCEEDED");
+        verify(ingestion).importLegacy(99L, withMeta.versionMetadata());
+        verify(ingestion, never()).importLegacy(99L);
     }
 
     private LocalKnowledgeDatasetService service(

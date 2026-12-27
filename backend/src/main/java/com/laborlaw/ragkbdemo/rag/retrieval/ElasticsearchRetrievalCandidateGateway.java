@@ -133,11 +133,15 @@ public class ElasticsearchRetrievalCandidateGateway
                     "embedding contains a non-finite value");
         }
 
+        Map<String, Object> publishedFilter = Map.of(
+                "term", Map.of("document_status", "PUBLISHED"));
+
         Map<String, Object> knn = new LinkedHashMap<>();
         knn.put("field", "content_vector");
         knn.put("query_vector", vector);
         knn.put("k", candidateLimit);
         knn.put("num_candidates", Math.min(100, candidateLimit * 2));
+        knn.put("filter", publishedFilter);
         Map<String, Object> body = Map.of(
                 "size", candidateLimit,
                 "knn", knn,
@@ -150,9 +154,13 @@ public class ElasticsearchRetrievalCandidateGateway
         try {
             payload = objectMapper.writeValueAsString(body);
             if (spec.hybrid()) {
+                Map<String, Object> lexicalQuery = Map.of(
+                        "bool", Map.of(
+                                "must", lexicalQueryBuilder.build(spec.keywords()),
+                                "filter", List.of(publishedFilter)));
                 Map<String, Object> lexical = Map.of(
                         "size", candidateLimit, "_source", body.get("_source"),
-                        "query", lexicalQueryBuilder.build(spec.keywords()));
+                        "query", lexicalQuery);
                 // Independent rankings in one ES request. NDJSON requires a trailing newline.
                 payload = "{}\n" + payload + "\n{}\n" + objectMapper.writeValueAsString(lexical) + "\n";
             }

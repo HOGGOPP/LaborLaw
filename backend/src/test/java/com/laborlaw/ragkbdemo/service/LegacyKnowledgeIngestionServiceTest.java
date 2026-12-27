@@ -19,6 +19,7 @@ import com.laborlaw.ragkbdemo.ingestion.PreparedChunkRef;
 import com.laborlaw.ragkbdemo.ingestion.index.KnowledgeIndexDocument;
 import com.laborlaw.ragkbdemo.ingestion.index.KnowledgeIndexException;
 import com.laborlaw.ragkbdemo.ingestion.index.KnowledgeIndexGateway;
+import com.laborlaw.ragkbdemo.local.LocalKnowledgeManifest;
 import com.laborlaw.ragkbdemo.mapper.LegalDocumentMapper;
 import com.laborlaw.ragkbdemo.rag.retrieval.EmbeddingGateway;
 import com.laborlaw.ragkbdemo.rag.retrieval.RagRetrievalException;
@@ -41,6 +42,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.List;
@@ -264,6 +266,41 @@ class LegacyKnowledgeIngestionServiceTest {
         assertThat(captor.getValue()).allSatisfy(document -> {
             assertThat(document.sourceTitle()).isEqualTo("劳动法");
             assertThat(document.sourceLabel()).isEqualTo("labor-law-cn");
+        });
+    }
+
+    @Test
+    void forwardsVersionMetadataAndIndexesEffectiveDates() {
+        stubSourceAndChunks();
+        LocalKnowledgeManifest.VersionMetadata metadata =
+                new LocalKnowledgeManifest.VersionMetadata(
+                        "2010-rev",
+                        LocalDate.of(2010, 12, 20),
+                        LocalDate.of(2011, 1, 1),
+                        LocalDate.of(2025, 12, 31));
+        LegacyIngestionPreparation preparation = executablePreparation();
+        preparation.version().setEffectiveDate(LocalDate.of(2011, 1, 1));
+        preparation.version().setExpiryDate(LocalDate.of(2025, 12, 31));
+        when(persistenceService.prepare(
+                eq(7L), anyString(), anyList(), eq(metadata)))
+                .thenReturn(preparation);
+        when(embeddingGateway.embed(anyString()))
+                .thenReturn(List.of(0.1, 0.2));
+        when(persistenceService.finalizeSuccess(33L))
+                .thenReturn(jobView("SUCCEEDED", null));
+
+        assertThat(service.importLegacy(7L, metadata).status())
+                .isEqualTo("SUCCEEDED");
+
+        verify(persistenceService).prepare(
+                eq(7L), anyString(), anyList(), eq(metadata));
+        ArgumentCaptor<List<KnowledgeIndexDocument>> captor = listCaptor();
+        verify(knowledgeIndexGateway).stage(captor.capture());
+        assertThat(captor.getValue()).allSatisfy(document -> {
+            assertThat(document.effectiveFrom())
+                    .isEqualTo(LocalDate.of(2011, 1, 1));
+            assertThat(document.effectiveTo())
+                    .isEqualTo(LocalDate.of(2025, 12, 31));
         });
     }
 

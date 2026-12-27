@@ -206,6 +206,13 @@ class ElasticsearchRetrievalCandidateGatewayTest {
         var lines = body.get().lines().toList();
         assertThat(lines).hasSize(4);
         assertThat(lines.get(3)).contains("content", "source_title", "section", "article_no");
+        var mapper = new ObjectMapper();
+        var publishedFilter = mapper.readTree("{\"term\":{\"document_status\":\"PUBLISHED\"}}");
+        assertThat(mapper.readTree(lines.get(1)).path("knn").path("filter")).isEqualTo(publishedFilter);
+        assertThat(mapper.readTree(lines.get(3)).path("query").path("bool").path("filter"))
+                .containsExactly(publishedFilter);
+        assertThat(mapper.readTree(lines.get(3)).path("query").path("bool").path("must").path("multi_match").path("query").asText())
+                .isEqualTo("申请材料");
         assertThat(result.hits()).singleElement().satisfies(hit ->
                 assertThat(hit.score()).isEqualTo(2.0 / 61));
     }
@@ -233,8 +240,11 @@ class ElasticsearchRetrievalCandidateGatewayTest {
         var lines = body.get().lines().toList();
         assertThat(lines).hasSize(4);
         assertThat(mapper.readTree(lines.get(1)).path("knn")).isEqualTo(mapper.readTree("""
-                {"field":"content_vector","query_vector":[0.1,0.2],"k":20,"num_candidates":40}
+                {"field":"content_vector","query_vector":[0.1,0.2],"k":20,"num_candidates":40,
+                 "filter":{"term":{"document_status":"PUBLISHED"}}}
                 """));
+        assertThat(mapper.readTree(lines.get(3)).path("query").path("bool").path("filter"))
+                .containsExactly(mapper.readTree("{\"term\":{\"document_status\":\"PUBLISHED\"}}"));
         assertThat(lines.get(3)).contains("\"should\"", "\"30%\"", "\"term\"", "第82条");
     }
 
@@ -310,6 +320,9 @@ class ElasticsearchRetrievalCandidateGatewayTest {
         assertThat(capturedBody.get()).contains("\"knn\"");
         assertThat(capturedBody.get()).contains("\"content_vector\"");
         assertThat(capturedBody.get()).contains("\"k\":8");
+        var mapper = new ObjectMapper();
+        assertThat(mapper.readTree(capturedBody.get()).path("knn").path("filter"))
+                .isEqualTo(mapper.readTree("{\"term\":{\"document_status\":\"PUBLISHED\"}}"));
     }
 
     @Test
