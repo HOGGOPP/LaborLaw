@@ -3,6 +3,7 @@ package com.laborlaw.ragkbdemo.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.agent.api.AgentTrace;
 import com.laborlaw.ragkbdemo.domain.qa.EvidenceContext;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCitation;
@@ -51,6 +52,7 @@ public class QaAnswerCompletionService {
     private final QaAnswerClaimMapper claimMapper;
     private final QaAnswerCitationMapper citationMapper;
     private final AiGenerationRunMapper runMapper;
+    private final AgentTraceCodec traceCodec;
 
     public QaAnswerCompletionService(TransactionTemplate transactionTemplate, ObjectMapper objectMapper,
             QaMessageMapper messageMapper, QaAnswerMapper answerMapper, QaAnswerClaimMapper claimMapper,
@@ -62,24 +64,38 @@ public class QaAnswerCompletionService {
         this.claimMapper = require(claimMapper, "claimMapper");
         this.citationMapper = require(citationMapper, "citationMapper");
         this.runMapper = require(runMapper, "runMapper");
+        this.traceCodec = new AgentTraceCodec(this.objectMapper);
     }
 
     @Transactional
     public QaAskResult complete(QaAskPreparation preparation, StructuredLegalAnswer answer,
             EvidenceContext evidenceContext, ChatGenerationResponse response, Duration elapsed) {
-        return inTransaction(() -> completeInTransaction(preparation, answer, evidenceContext, response, elapsed));
+        return complete(preparation, answer, evidenceContext, response, elapsed, null);
+    }
+
+    @Transactional
+    public QaAskResult complete(QaAskPreparation preparation, StructuredLegalAnswer answer,
+            EvidenceContext evidenceContext, ChatGenerationResponse response, Duration elapsed,
+            AgentTrace agentTrace) {
+        return inTransaction(() -> completeInTransaction(
+                preparation, answer, evidenceContext, response, elapsed, agentTrace));
     }
 
     @Transactional
     public QaAskResult insufficient(QaAskPreparation preparation) {
+        return insufficient(preparation, null);
+    }
+
+    @Transactional
+    public QaAskResult insufficient(QaAskPreparation preparation, AgentTrace agentTrace) {
         return inTransaction(() -> fixedTerminal(preparation, QaAnswerStatus.INSUFFICIENT,
-                INSUFFICIENT_MESSAGE, null, null));
+                INSUFFICIENT_MESSAGE, null, null, agentTrace));
     }
 
     @Transactional
     public QaAskResult refused(QaAskPreparation preparation, String refusalCode) {
         return inTransaction(() -> fixedTerminal(preparation, QaAnswerStatus.REFUSED,
-                REFUSED_MESSAGE, safeRefusalCode(refusalCode), null));
+                REFUSED_MESSAGE, safeRefusalCode(refusalCode), null, null));
     }
 
     @Transactional
@@ -87,20 +103,36 @@ public class QaAnswerCompletionService {
         if (httpStatus < 400 || httpStatus > 599) throw new IllegalArgumentException("invalid QA failure status");
         if (diagnostic == null) throw new IllegalArgumentException("diagnostic must not be null");
         return inTransaction(() -> fixedTerminal(preparation, QaAnswerStatus.FAILED,
-                diagnostic.publicMessage(), null, diagnostic));
+                diagnostic.publicMessage(), null, diagnostic, null));
     }
 
     private QaAskResult completeInTransaction(QaAskPreparation preparation, StructuredLegalAnswer structured,
-            EvidenceContext context, ChatGenerationResponse response, Duration elapsed) {
+            EvidenceContext context, ChatGenerationResponse response, Duration elapsed, AgentTrace agentTrace) {
         require(preparation, "preparation");
         require(structured, "structured");
         require(context, "evidenceContext");
         require(response, "response");
         LocalDateTime finishedAt = LocalDateTime.now();
         Map<EvidenceKey, EvidenceContext.Block> trustedEvidence;
+        String agentTraceJson = null;
         try {
             trustedEvidence = trustedEvidence(context);
             validateGroundedCompletion(structured, trustedEvidence);
+            if (agentTrace != null) {
+                List<Integer> plannedCitationNos = new ArrayList<>();
+                for (StructuredLegalAnswer.Claim claim : structured.claims()) {
+                    Set<EvidenceKey> seen = new LinkedHashSet<>();
+                    for (RagRetrievalHit submittedHit : claim.citations()) {
+                        EvidenceKey key = EvidenceKey.of(submittedHit);
+                        if (!seen.add(key)) continue;
+                        EvidenceContext.Block block = trustedEvidence.get(key);
+                        if (block == null) throw new IllegalArgumentException("citation is not in trusted evidence context");
+                        plannedCitationNos.add(block.citationNo());
+                    }
+                }
+                agentTrace.validateCitations(plannedCitationNos);
+                agentTraceJson = traceCodec.encode(agentTrace);
+            }
         } catch (RuntimeException ignored) {
             throw persistenceFailure();
         }
@@ -138,22 +170,31 @@ public class QaAnswerCompletionService {
         updateAssistant(preparation.assistantMessageId(), renderAssistant(structured));
         QaAnswer persistedAnswer = terminalAnswer(preparation.answerInternalId(), QaAnswerStatus.COMPLETED,
                 structured.conclusionSummary(), null, structured.actionSteps(), structured.evidenceChecklist(),
-                structured.cautions(), coverage(supportedDeterministicClaims, deterministicClaims), finishedAt);
+                structured.cautions(), coverage(supportedDeterministicClaims, deterministicClaims),
+                agentTraceJson, finishedAt);
         updateTerminalAnswer(persistedAnswer);
         updateSuccessfulRun(preparation.generationRunId(), context, response, elapsed, finishedAt);
         return new QaAskResult(preparation.sessionId(), preparation.issuedSessionToken(), preparation.answerId(),
                 QaAnswerStatus.COMPLETED, structured.conclusionSummary(), structured.actionSteps(),
                 structured.evidenceChecklist(), structured.cautions(), StructuredLegalAnswer.FIXED_DISCLAIMER,
-                resultCitations, false, null);
+                resultCitations, false, null, agentTrace);
     }
 
     private QaAskResult fixedTerminal(QaAskPreparation preparation, QaAnswerStatus status, String message,
-            String refusalCode, QaAskDiagnostic diagnostic) {
+            String refusalCode, QaAskDiagnostic diagnostic, AgentTrace agentTrace) {
         require(preparation, "preparation");
+        String agentTraceJson = null;
+        if (agentTrace != null) {
+            if (agentTrace.partial() && status != QaAnswerStatus.COMPLETED) {
+                throw new IllegalArgumentException("partial answers require COMPLETED");
+            }
+            agentTrace.validateCitations(List.of());
+            agentTraceJson = traceCodec.encode(agentTrace);
+        }
         LocalDateTime finishedAt = LocalDateTime.now();
         updateAssistant(preparation.assistantMessageId(), message + "\n\n" + StructuredLegalAnswer.FIXED_DISCLAIMER);
         QaAnswer answer = terminalAnswer(preparation.answerInternalId(), status, message, refusalCode,
-                List.of(), List.of(), List.of(), null, finishedAt);
+                List.of(), List.of(), List.of(), null, agentTraceJson, finishedAt);
         updateTerminalAnswer(answer);
         AiGenerationRun run = new AiGenerationRun();
         run.setId(preparation.generationRunId());
@@ -166,7 +207,7 @@ public class QaAnswerCompletionService {
         updateTerminalRun(run);
         return new QaAskResult(preparation.sessionId(), preparation.issuedSessionToken(), preparation.answerId(), status,
                 message, List.of(), List.of(), List.of(), StructuredLegalAnswer.FIXED_DISCLAIMER, List.of(),
-                diagnostic != null, diagnostic == null ? null : diagnostic.name());
+                diagnostic != null, diagnostic == null ? null : diagnostic.name(), agentTrace);
     }
 
     private QaAnswerCitation citation(long claimId, int citationNo, RagRetrievalHit hit) {
@@ -212,7 +253,7 @@ public class QaAnswerCompletionService {
 
     private QaAnswer terminalAnswer(long answerId, QaAnswerStatus status, String conclusion, String refusalCode,
             List<String> actionSteps, List<String> evidenceChecklist, List<String> cautions,
-            BigDecimal coverage, LocalDateTime finishedAt) {
+            BigDecimal coverage, String agentTraceJson, LocalDateTime finishedAt) {
         QaAnswer answer = new QaAnswer();
         answer.setId(answerId);
         answer.setAnswerStatus(status.name());
@@ -223,6 +264,7 @@ public class QaAnswerCompletionService {
         answer.setRefusalCode(refusalCode);
         answer.setDisclaimerText(StructuredLegalAnswer.FIXED_DISCLAIMER);
         answer.setCitationCoverage(coverage);
+        answer.setAgentTrace(agentTraceJson);
         answer.setCompletedAt(finishedAt);
         return answer;
     }
@@ -238,6 +280,7 @@ public class QaAnswerCompletionService {
                 .set("refusal_code", answer.getRefusalCode())
                 .set("disclaimer_text", answer.getDisclaimerText())
                 .set("citation_coverage", answer.getCitationCoverage())
+                .set("agent_trace", answer.getAgentTrace())
                 .set("completed_at", answer.getCompletedAt());
         requireOne(answerMapper.update(null, update));
     }

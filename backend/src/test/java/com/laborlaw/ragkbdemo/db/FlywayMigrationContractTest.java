@@ -72,6 +72,10 @@ class FlywayMigrationContractTest {
                     + "WHERE\\s+p\\.`prompt_code`\\s*=\\s*'LABOR_LAW_QA'\\s*;"
     );
 
+    private static final Pattern QA_ANSWER_AGENT_TRACE_ADD = Pattern.compile(
+            "(?is)ALTER\\s+TABLE\\s+`?qa_answer`?\\s+ADD\\s+COLUMN\\s+`?agent_trace`?\\s+JSON\\s+NULL\\s*;"
+    );
+
 private static List<String> executableStatements(String sql) {
         List<String> statements = new ArrayList<>();
         StringBuilder current = new StringBuilder();
@@ -161,15 +165,15 @@ private static boolean isEscapedByOddBackslashes(String sql, int index) {
 
         assertThat(init)
                 .startsWith("-- ARCHIVED HISTORICAL DESIGN SNAPSHOT")
-                .contains("Flyway V1-V7 is the sole runtime schema authority")
+                .contains("Flyway V1-V8 is the sole runtime schema authority")
                 .doesNotContainPattern("(?i)\\b(?:INSERT(?:\\s+IGNORE)?|REPLACE)\\s+INTO\\s+"
                         + "`?sys_account(?:_role)?\\b");
         assertThat(readme)
                 .contains("Archived, incomplete, non-canonical historical design snapshot")
-                .contains("Flyway V1-V7 is the sole runtime schema authority");
+                .contains("Flyway V1-V8 is the sole runtime schema authority");
         assertThat(mysqlGuide)
                 .contains("Archived, incomplete, non-canonical historical design snapshot")
-                .contains("Flyway V1-V7 is the sole runtime schema authority");
+                .contains("Flyway V1-V8 is the sole runtime schema authority");
     }
     @Test
     void migrationFilesHaveExpectedOrder() throws IOException {
@@ -189,8 +193,24 @@ private static boolean isEscapedByOddBackslashes(String sql, int index) {
                 "V4__legacy_knowledge_ingestion_bridge.sql",
                 "V5__qa_public_ids_and_session_access.sql",
                 "V6__activate_structured_qa_prompt.sql",
-                "V7__enforce_local_json_source_uniqueness.sql"
+                "V7__enforce_local_json_source_uniqueness.sql",
+                "V8__add_qa_answer_agent_trace.sql"
         );
+    }
+
+    @Test
+    void v8AddsNullableAgentTraceColumnToQaAnswerOnly() throws IOException {
+        Path v8 = MIGRATIONS.resolve("V8__add_qa_answer_agent_trace.sql");
+        assertThat(v8).exists().isRegularFile();
+
+        String sql = Files.readString(v8, StandardCharsets.UTF_8);
+        List<String> statements = executableStatements(sql);
+
+        assertThat(statements).hasSize(1);
+        assertThat(QA_ANSWER_AGENT_TRACE_ADD.matcher(statements.get(0)).matches()).isTrue();
+        assertThat(sql).doesNotContainIgnoringCase("ai_generation_run")
+                .doesNotContainIgnoringCase("retrieval_trace");
+        assertThat(DESTRUCTIVE_SQL.matcher(sql).find()).isFalse();
     }
 
     @Test

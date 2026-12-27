@@ -3,6 +3,9 @@ package com.laborlaw.ragkbdemo.service;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.laborlaw.ragkbdemo.agent.api.AgentTrace;
+import com.laborlaw.ragkbdemo.agent.api.MissingParam;
+import com.laborlaw.ragkbdemo.agent.api.ToolRegistry;
 import com.laborlaw.ragkbdemo.domain.qa.EvidenceContext;
 import com.laborlaw.ragkbdemo.domain.qa.QaAnswerStatus;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskDiagnostic;
@@ -222,11 +225,113 @@ class QaAnswerCompletionServiceTest {
     }
 
     @Test
+    void completesWithAgentTracePersistedAtomicallyAndPreservesRetrievalTraceArray() throws Exception {
+        RagRetrievalHit first = hit(11L, 21L, 0.91, "first trusted quote");
+        EvidenceContext context = context(first);
+        StructuredLegalAnswer answer = new StructuredLegalAnswer("Partial conclusion", List.of(
+                new StructuredLegalAnswer.Claim(1, StructuredLegalAnswer.ClaimType.CONCLUSION,
+                        "Claim one", List.of(first))),
+                List.of(), List.of(), List.of(), "ignored");
+        AgentTrace trace = new AgentTrace(
+                AgentTrace.Route.AGENT,
+                true,
+                List.of(new AgentTrace.Step(AgentTrace.StepType.RETRIEVE, "i1", null, 1, 12L)),
+                List.of(
+                        new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(1)),
+                        new AgentTrace.Item("i2", AgentTrace.ItemStatus.MISSING_PARAMS, List.of())),
+                List.of(new MissingParam("i2", ToolRegistry.Tool.CALC_DOUBLE_WAGE, MissingParam.Key.UNPAID_MONTHS, true)));
+
+        var result = service.complete(preparation(), answer, context,
+                new ChatGenerationResponse("raw", "model-x", "stop", 3, 5), Duration.ofMillis(20), trace);
+
+        assertThat(result.agentTrace()).isEqualTo(trace);
+        verify(answerMapper).update(isNull(), answerUpdateCaptor.capture());
+        assertThat(answerUpdateCaptor.getValue().getSqlSet()).contains("agent_trace");
+        String storedTrace = answerUpdateCaptor.getValue().getParamNameValuePairs().values().stream()
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> value.contains("\"missing_params\""))
+                .findFirst()
+                .orElseThrow();
+        JsonNode traceNode = new ObjectMapper().readTree(storedTrace);
+        assertThat(traceNode.get("version").intValue()).isEqualTo(1);
+        assertThat(traceNode.get("partial").booleanValue()).isTrue();
+        assertThat(traceNode.get("missing_params").get(0).get("key").asText()).isEqualTo("unpaid_months");
+
+        verify(runMapper).update(isNull(), runUpdateCaptor.capture());
+        String retrievalTrace = runUpdateCaptor.getValue().getParamNameValuePairs().values().stream()
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .filter(value -> value.contains("chunkRefId"))
+                .findFirst()
+                .orElseThrow();
+        JsonNode retrievalNode = new ObjectMapper().readTree(retrievalTrace);
+        assertThat(retrievalNode.isArray()).isTrue();
+        assertThat(retrievalNode.get(0).get("chunkRefId").longValue()).isEqualTo(11L);
+        assertThat(retrievalNode.get(0).get("documentVersionId").longValue()).isEqualTo(21L);
+        assertThat(retrievalNode.get(0).get("rank").intValue()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsCompleteWithTraceReferencingNonPublicCitationBeforeWriting() {
+        RagRetrievalHit first = hit(11L, 21L, 0.91, "trusted quote");
+        StructuredLegalAnswer answer = new StructuredLegalAnswer("conclusion", List.of(
+                new StructuredLegalAnswer.Claim(1, StructuredLegalAnswer.ClaimType.CONCLUSION,
+                        "Claim one", List.of(first))),
+                List.of(), List.of(), List.of(), "ignored");
+        AgentTrace badTrace = new AgentTrace(
+                AgentTrace.Route.AGENT,
+                false,
+                List.of(),
+                List.of(new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(99))),
+                List.of());
+
+        assertThatThrownBy(() -> service.complete(preparation(), answer, context(first),
+                new ChatGenerationResponse("raw", "model", "stop", 1, 1), Duration.ofMillis(1), badTrace))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("QA terminal persistence failed");
+        verifyNoInteractions(messageMapper, answerMapper, claimMapper, citationMapper, runMapper);
+    }
+
+    @Test
+    void persistsInsufficientWithMissingParamsTraceAndRejectsPartialInsufficient() {
+        AgentTrace trace = new AgentTrace(
+                AgentTrace.Route.AGENT,
+                false,
+                List.of(new AgentTrace.Step(AgentTrace.StepType.TOOL, "i1", ToolRegistry.Tool.CALC_SEVERANCE, null, 2L)),
+                List.of(new AgentTrace.Item("i1", AgentTrace.ItemStatus.MISSING_PARAMS, List.of())),
+                List.of(new MissingParam("i1", ToolRegistry.Tool.CALC_SEVERANCE, MissingParam.Key.SERVICE_MONTHS, true)));
+
+        var result = service.insufficient(preparation(), trace);
+
+        assertThat(result.status()).isEqualTo(QaAnswerStatus.INSUFFICIENT);
+        assertThat(result.agentTrace()).isEqualTo(trace);
+        verify(answerMapper).update(isNull(), answerUpdateCaptor.capture());
+        assertThat(answerUpdateCaptor.getValue().getSqlSet()).contains("agent_trace");
+        assertThat(answerUpdateCaptor.getValue().getParamNameValuePairs().values())
+                .anyMatch(value -> value instanceof String s && s.contains("service_months"));
+
+        AgentTrace partialTrace = new AgentTrace(
+                AgentTrace.Route.AGENT, true, List.of(),
+                List.of(new AgentTrace.Item("i1", AgentTrace.ItemStatus.MISSING_PARAMS, List.of())),
+                List.of(new MissingParam("i1", ToolRegistry.Tool.CALC_SEVERANCE, MissingParam.Key.SERVICE_MONTHS, true)));
+        assertThatThrownBy(() -> service.insufficient(preparation(), partialTrace))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("partial answers require COMPLETED");
+    }
+
+    @Test
     void annotatesEveryPublicCompletionTerminalMethod() throws Exception {
         assertThat(QaAnswerCompletionService.class.getMethod("complete", QaAskPreparation.class,
                 StructuredLegalAnswer.class, EvidenceContext.class, ChatGenerationResponse.class, Duration.class)
                 .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
+        assertThat(QaAnswerCompletionService.class.getMethod("complete", QaAskPreparation.class,
+                StructuredLegalAnswer.class, EvidenceContext.class, ChatGenerationResponse.class, Duration.class,
+                AgentTrace.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
         assertThat(QaAnswerCompletionService.class.getMethod("insufficient", QaAskPreparation.class)
+                .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
+        assertThat(QaAnswerCompletionService.class.getMethod("insufficient", QaAskPreparation.class, AgentTrace.class)
                 .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();
         assertThat(QaAnswerCompletionService.class.getMethod("refused", QaAskPreparation.class, String.class)
                 .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class)).isTrue();

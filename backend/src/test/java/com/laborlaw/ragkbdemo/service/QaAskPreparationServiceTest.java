@@ -2,6 +2,10 @@ package com.laborlaw.ragkbdemo.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.laborlaw.ragkbdemo.agent.api.AgentTrace;
+import com.laborlaw.ragkbdemo.agent.api.Continuation;
+import com.laborlaw.ragkbdemo.agent.api.MissingParam;
+import com.laborlaw.ragkbdemo.agent.api.ToolRegistry;
 import com.laborlaw.ragkbdemo.config.QaAskProperties;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskCommand;
 import com.laborlaw.ragkbdemo.domain.qa.QaAskPreparation;
@@ -438,10 +442,127 @@ class QaAskPreparationServiceTest {
         verify(messageMapper, never()).insert(any(QaMessage.class));
     }
     @Test
+    void passesSupportsAgentTraceAndVerifiedContinuationIntoExtendedPreparation() {
+        QaSession session = activeSession();
+        QaAnswer parent = answer(300L, "COMPLETED");
+        parent.setAgentTrace(new AgentTraceCodec(new ObjectMapper()).encode(partialTrace()));
+        Continuation continuation = new Continuation(
+                ANSWER_ID, "i2", java.util.Map.of(MissingParam.Key.UNPAID_MONTHS, "3"));
+        QaAskCommand command = new QaAskCommand(
+                SESSION_ID, "request-cont-1", "question", "CN", DATE, "presented-token", true, continuation);
+        when(sessionMapper.selectByPublicIdForUpdate(SESSION_ID)).thenReturn(session);
+        when(tokenService.matches("presented-token", session.getAccessTokenHash())).thenReturn(true);
+        when(answerMapper.selectByPublicIdAndSessionId(ANSWER_ID, 10L)).thenReturn(parent);
+        when(questionRedactor.redact("question")).thenReturn("question");
+        when(messageMapper.selectMaxSequence(10L)).thenReturn(2);
+
+        QaAskPreparation preparation = service.prepare(command);
+
+        assertThat(preparation.supportsAgentTrace()).isTrue();
+        assertThat(preparation.continuation()).isEqualTo(continuation);
+        verify(answerMapper).selectByPublicIdAndSessionId(ANSWER_ID, 10L);
+    }
+
+    @Test
+    void rejectsCrossSessionContinuationBeforeAnyWrite() {
+        QaSession session = activeSession();
+        Continuation continuation = new Continuation(
+                ANSWER_ID, "i2", java.util.Map.of(MissingParam.Key.UNPAID_MONTHS, "3"));
+        QaAskCommand command = new QaAskCommand(
+                SESSION_ID, "request-cont-2", "question", "CN", DATE, "presented-token", true, continuation);
+        when(sessionMapper.selectByPublicIdForUpdate(SESSION_ID)).thenReturn(session);
+        when(tokenService.matches("presented-token", session.getAccessTokenHash())).thenReturn(true);
+        when(answerMapper.selectByPublicIdAndSessionId(ANSWER_ID, 10L)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.prepare(command))
+                .isInstanceOfSatisfying(ApiOperationException.class, exception ->
+                        assertThat(exception.getStatusCode()).isEqualTo(403));
+        verify(messageMapper, never()).insert(any(QaMessage.class));
+        verify(answerMapper, never()).insert(any(QaAnswer.class));
+    }
+
+    @Test
+    void replaysPartialAnswerWithTraceForOptedInClientAndDowngradesForLegacyClient() {
+        QaAnswer answer = answer(300L, "COMPLETED");
+        answer.setConclusionSummary("partial summary");
+        answer.setActionSteps("[\"partial step\"]");
+        answer.setEvidenceChecklist("[\"partial evidence\"]");
+        answer.setCautions("[\"partial caution\"]");
+        answer.setDisclaimerText("persisted disclaimer");
+        answer.setAgentTrace(new AgentTraceCodec(new ObjectMapper()).encode(partialTrace()));
+        stubExistingDuplicate(answer);
+        QaAnswerClaim claim = claim(500L, 300L);
+        QaAnswerCitation citation = citation(500L, 1, 11L, 22L, new BigDecimal("0.91"));
+        when(claimMapper.selectList(any())).thenReturn(List.of(claim));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation));
+
+        QaAskCommand optedIn = new QaAskCommand(
+                SESSION_ID, "request-1", "question", "CN", DATE, "presented-token", true, null);
+        QaAskPreparation optedInPrep = service.prepare(optedIn);
+        assertThat(optedInPrep.supportsAgentTrace()).isTrue();
+        assertThat(optedInPrep.persistedResult().status().name()).isEqualTo("COMPLETED");
+        assertThat(optedInPrep.persistedResult().agentTrace()).isNotNull();
+        assertThat(optedInPrep.persistedResult().agentTrace().partial()).isTrue();
+        assertThat(optedInPrep.persistedResult().citations()).hasSize(1);
+
+        QaAskPreparation legacyPrep = service.prepare(existingCommand("presented-token"));
+        assertThat(legacyPrep.supportsAgentTrace()).isFalse();
+        assertThat(legacyPrep.persistedResult().status().name()).isEqualTo("INSUFFICIENT");
+        assertThat(legacyPrep.persistedResult().conclusionSummary())
+                .isEqualTo(QaAnswerCompletionService.INSUFFICIENT_MESSAGE);
+        assertThat(legacyPrep.persistedResult().actionSteps()).isEmpty();
+        assertThat(legacyPrep.persistedResult().evidenceChecklist()).isEmpty();
+        assertThat(legacyPrep.persistedResult().cautions()).isEmpty();
+        assertThat(legacyPrep.persistedResult().citations()).isEmpty();
+        assertThat(legacyPrep.persistedResult().agentTrace()).isNull();
+    }
+
+    @Test
+    void stripsTraceForLegacyClientOnNonPartialReplayAndIgnoresCorruptTrace() {
+        QaAnswer answer = answer(300L, "COMPLETED");
+        answer.setConclusionSummary("full summary");
+        answer.setAgentTrace(new AgentTraceCodec(new ObjectMapper()).encode(new AgentTrace(
+                AgentTrace.Route.AGENT, false, List.of(),
+                List.of(new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(1))),
+                List.of())));
+        stubExistingDuplicate(answer);
+        QaAnswerClaim claim = claim(500L, 300L);
+        QaAnswerCitation citation = citation(500L, 1, 11L, 22L, new BigDecimal("0.91"));
+        when(claimMapper.selectList(any())).thenReturn(List.of(claim));
+        when(citationMapper.selectList(any())).thenReturn(List.of(citation));
+
+        QaAskPreparation legacyPrep = service.prepare(existingCommand("presented-token"));
+        assertThat(legacyPrep.persistedResult().status().name()).isEqualTo("COMPLETED");
+        assertThat(legacyPrep.persistedResult().conclusionSummary()).isEqualTo("full summary");
+        assertThat(legacyPrep.persistedResult().citations()).hasSize(1);
+        assertThat(legacyPrep.persistedResult().agentTrace()).isNull();
+
+        answer.setAgentTrace("{\"version\":99,\"route\":\"AGENT\",\"partial\":false,\"steps\":[],\"items\":[]}");
+        QaAskCommand optedIn = new QaAskCommand(
+                SESSION_ID, "request-1", "question", "CN", DATE, "presented-token", true, null);
+        QaAskPreparation optedInPrep = service.prepare(optedIn);
+        assertThat(optedInPrep.persistedResult().status().name()).isEqualTo("COMPLETED");
+        assertThat(optedInPrep.persistedResult().agentTrace()).isNull();
+    }
+
+    @Test
     void hasNoExternalGatewayDependency() {
         assertThat(QaAskPreparationService.class.getDeclaredConstructors())
                 .allSatisfy(constructor -> assertThat(constructor.getParameterTypes())
                         .noneMatch(type -> type.getPackageName().contains("gateway")));
+    }
+
+    private AgentTrace partialTrace() {
+        return new AgentTrace(
+                AgentTrace.Route.AGENT,
+                true,
+                List.of(
+                        new AgentTrace.Step(AgentTrace.StepType.RETRIEVE, "i1", null, 3, 15L),
+                        new AgentTrace.Step(AgentTrace.StepType.TOOL, "i2", ToolRegistry.Tool.CALC_DOUBLE_WAGE, null, 1L)),
+                List.of(
+                        new AgentTrace.Item("i1", AgentTrace.ItemStatus.ANSWERED, List.of(1)),
+                        new AgentTrace.Item("i2", AgentTrace.ItemStatus.MISSING_PARAMS, List.of())),
+                List.of(new MissingParam("i2", ToolRegistry.Tool.CALC_DOUBLE_WAGE, MissingParam.Key.UNPAID_MONTHS, true)));
     }
 
     private QaAskCommand newSessionCommand() {

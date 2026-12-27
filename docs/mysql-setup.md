@@ -83,7 +83,7 @@ try {
 }
 ```
 
-The history should contain successful V1–V7 rows. `MYSQL_PWD` keeps the password
+The history should contain successful V1–V8 rows. `MYSQL_PWD` keeps the password
 out of the process command line for this local diagnostic; do not print it or
 persist it in another file.
 
@@ -91,11 +91,11 @@ persist it in another file.
 
 `FLYWAY_BASELINE_ON_MIGRATE` defaults to `false`. Do not enable it merely to
 silence a migration error. Back up the database, compare every existing table
-and constraint with V1–V7, and prepare a schema-specific migration before
+and constraint with V1–V8, and prepare a schema-specific migration before
 adopting Flyway.
 
 `backend/db/init.sql` is an **Archived, incomplete, non-canonical historical design snapshot**.
-**Flyway V1-V7 is the sole runtime schema authority.** The snapshot contains
+**Flyway V1-V8 is the sole runtime schema authority.** The snapshot contains
 destructive statements and must not be executed in any environment.
 
 ## Notes For Later Data Import

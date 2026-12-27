@@ -1480,7 +1480,7 @@ foreach ($dependency in @('elasticsearch', 'embedding', 'chat')) {
     Assert-Contains $verify ([regex]::Escape("'$dependency'")) `
         "Real verification must check the $dependency dependency."
 }
-foreach ($version in 1..7) {
+foreach ($version in 1..8) {
     Assert-Contains $verify ([regex]::Escape("'$version'")) `
         "Real verification must require successful Flyway V$version."
 }
@@ -1697,20 +1697,20 @@ foreach ($term in @(
         throw "README is missing required local-E2E documentation: $term"
     }
 }
-if ($readme -match 'V1.(?:V)?(?:3|6)') {
-    throw 'README contains a stale Flyway V1-V3 or V1-V6 range.'
+if ($readme -match 'V1.(?:V)?(?:3|6|7)') {
+    throw 'README contains a stale Flyway V1-V3, V1-V6, or V1-V7 range.'
 }
-Assert-Contains $readme 'V1.(?:V)?7' `
-    'README must describe the current V1-V7 migration range.'
+Assert-Contains $readme 'V1.(?:V)?8' `
+    'README must describe the current V1-V8 migration range.'
 
 Assert-Contains $readme '2gb.+1gb.+512mb' `
     'README must document the local Elasticsearch absolute disk watermarks.'
 
 $mysqlSetup = Read-ProjectFile 'docs/mysql-setup.md'
-Assert-Contains $mysqlSetup 'V1.(?:V)?7' `
-    'MySQL setup must describe the current V1-V7 migration range.'
-if ($mysqlSetup -match 'V1.(?:V)?(?:3|6)') {
-    throw 'MySQL setup contains a stale Flyway V1-V3 or V1-V6 range.'
+Assert-Contains $mysqlSetup 'V1.(?:V)?8' `
+    'MySQL setup must describe the current V1-V8 migration range.'
+if ($mysqlSetup -match 'V1.(?:V)?(?:3|6|7)') {
+    throw 'MySQL setup contains a stale Flyway V1-V3, V1-V6, or V1-V7 range.'
 }
 Assert-Contains $mysqlSetup 'MYSQL_PWD' `
     'MySQL verification docs must avoid placing the password on the command line.'

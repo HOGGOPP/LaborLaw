@@ -64,6 +64,7 @@ public class QaGenerationRecoveryService {
                 .set("refusal_code", answer.getRefusalCode())
                 .set("disclaimer_text", answer.getDisclaimerText())
                 .set("citation_coverage", null)
+                .set("agent_trace", null)
                 .set("completed_at", answer.getCompletedAt());
         requireOne(answerMapper.update(null, update));
     }
