@@ -180,6 +180,20 @@ class StructuredLegalAnswerParserTest {
         assertProtocolFailure(write(root));
     }
 
+    @Test
+    void exposesReusableStrictValidationHelpersWithoutChangingFastPath() {
+        assertThat(parser.resolveCitations(List.of(1, 2), context))
+                .containsExactly(context.hitForCitation(1), context.hitForCitation(2));
+        assertThatThrownBy(() -> parser.resolveCitations(List.of(1, 1), context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("invalid structured legal answer");
+        assertThatThrownBy(() -> parser.resolveCitations(List.of(3), context))
+                .isInstanceOf(IllegalArgumentException.class).hasMessage("invalid structured legal answer");
+        assertThat(parser.validateBoundedText("  legal  ", 10)).isEqualTo("legal");
+        assertThat(parser.validateBoundedList(List.of("a", "b"), 2)).containsExactly("a", "b");
+        assertThat(StructuredLegalAnswerParser.strictObjectMapper(new ObjectMapper())).isNotNull();
+        assertThat(StructuredLegalAnswerParser.jsonNonBlankPattern()).contains("\\u3000", "\\u00A0");
+    }
+
     private void assertProtocolFailure(String raw) {
         assertThatThrownBy(() -> parser.parse(raw, context))
                 .isInstanceOf(IllegalArgumentException.class)
