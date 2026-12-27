@@ -293,6 +293,7 @@ function Invoke-WithBackendEnvironment([scriptblock]$Action) {
         'RAG_QA_SEQUENCE_RETRIES',
         'RAG_QA_STALE_AFTER',
         'RAG_AGENT_ENABLED',
+        'RAG_AGENT_TOOLS_ENABLED',
         'RAG_AGENT_TOTAL_BUDGET',
         'RAG_AGENT_MAX_RETRIEVAL_STEPS',
         'RAG_AGENT_MAX_CONCURRENCY',

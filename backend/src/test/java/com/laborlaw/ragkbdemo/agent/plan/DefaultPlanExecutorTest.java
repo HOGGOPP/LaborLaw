@@ -398,6 +398,50 @@ class DefaultPlanExecutorTest {
         assertThat(timeoutOutcome.fallbackReason()).isEqualTo(AgentOutcome.FallbackReason.BUDGET_EXHAUSTED);
     }
 
+    @Test
+    void stripsToolRulesAndSkipsToolInvocationWhenToolsDisabledWhileKeepingRoutingIdentical() {
+        String calculationQuestion = "工作一年，帮我算经济补偿金";
+        RequestBudget budget = RequestBudget.start(Duration.ofSeconds(5));
+        AgentProperties toolsOn = enabledProperties();
+        toolsOn.setToolsEnabled(true);
+        agentProperties.setToolsEnabled(false);
+
+        assertThat(new DefaultAgentRouter(agentProperties).route(calculationQuestion, budget))
+                .isEqualTo(new DefaultAgentRouter(toolsOn).route(calculationQuestion, budget))
+                .isEqualTo(AgentTrace.Route.AGENT);
+
+        AtomicReference<DefaultPlanExecutor.Execution> captured = new AtomicReference<>();
+        DefaultPlanExecutor executor = executor(
+                Duration.ofSeconds(2),
+                (req, timeout) -> RagRetrievalResult.success(List.of(hit(1L, 10L, 0.9, "经济补偿标准条文"))),
+                noopTools(),
+                (item, prep) -> {
+                    throw new AssertionError("unexpected parameter resolution");
+                },
+                (exec, reqBudget) -> {
+                    captured.set(exec);
+                    return okFinisher().finish(exec, reqBudget);
+                });
+
+        AgentPlan plan = new AgentPlan(List.of(
+                new AgentPlan.Item("i1", calculationQuestion, List.of(), Rule.ART_47_N),
+                new AgentPlan.Item("i2", "2026年3月4日发生工伤，单位申请工伤认定最迟到哪天？", List.of(),
+                        Rule.INJURY_EMPLOYER_30_DAYS),
+                new AgentPlan.Item("i3", "其他劳动法规则", List.of(), null)));
+
+        AgentOutcome outcome = executor.execute(plan, preparation(calculationQuestion), "CN", AS_OF, budget);
+
+        assertThat(outcome.diagnostic()).isNull();
+        assertThat(outcome.plan().items()).allMatch(item -> item.toolRule() == null);
+        assertThat(captured.get().plan().items()).allMatch(item -> item.toolRule() == null);
+        assertThat(captured.get().tools()).isEmpty();
+        assertThat(outcome.agentTrace().steps()).noneMatch(step -> step.type() == AgentTrace.StepType.TOOL);
+        assertThat(outcome.agentTrace().items())
+                .extracting(AgentTrace.Item::status)
+                .containsExactly(AgentTrace.ItemStatus.ANSWERED, AgentTrace.ItemStatus.ANSWERED,
+                        AgentTrace.ItemStatus.ANSWERED);
+    }
+
     private DefaultPlanExecutor executor(Duration stepLimit, DefaultPlanExecutor.Retrieval retrieval,
                                          ToolRegistry tools, DefaultPlanExecutor.Parameters parameters,
                                          DefaultPlanExecutor.Finisher finisher) {

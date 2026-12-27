@@ -45,6 +45,7 @@ rag:
     stale-after: ${RAG_QA_STALE_AFTER:10m}
   agent:
     enabled: ${RAG_AGENT_ENABLED:false}
+    tools-enabled: ${RAG_AGENT_TOOLS_ENABLED:true}
     total-budget: ${RAG_AGENT_TOTAL_BUDGET:220s}
     max-retrieval-steps: ${RAG_AGENT_MAX_RETRIEVAL_STEPS:3}
     max-concurrency: ${RAG_AGENT_MAX_CONCURRENCY:2}

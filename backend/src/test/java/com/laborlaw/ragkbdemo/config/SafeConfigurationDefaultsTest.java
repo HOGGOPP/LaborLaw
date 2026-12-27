@@ -69,6 +69,7 @@ class SafeConfigurationDefaultsTest {
         String backend = script.substring(script.indexOf("function Invoke-WithBackendEnvironment"),
                 script.indexOf("function Ensure-ElasticsearchConfigFiles"));
         assertThat(config.getProperty("rag.agent.enabled")).isEqualTo("${RAG_AGENT_ENABLED:false}");
+        assertThat(config.getProperty("rag.agent.tools-enabled")).isEqualTo("${RAG_AGENT_TOOLS_ENABLED:true}");
         assertThat(config.getProperty("rag.agent.total-budget")).isEqualTo("${RAG_AGENT_TOTAL_BUDGET:220s}");
         assertThat(config.getProperty("rag.agent.max-retrieval-steps")).isEqualTo("${RAG_AGENT_MAX_RETRIEVAL_STEPS:3}");
         assertThat(config.getProperty("rag.agent.max-concurrency")).isEqualTo("${RAG_AGENT_MAX_CONCURRENCY:2}");

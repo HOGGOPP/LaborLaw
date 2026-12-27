@@ -94,7 +94,8 @@ public final class DefaultPlanExecutor implements PlanExecutor {
                                 LocalDate asOfDate, RequestBudget budget) {
         validator.checkQuestion(preparation.redactedQuestion());
         validator.validate(plan);
-        Run run = new Run(plan, preparation, budget);
+        AgentPlan effectivePlan = properties.isToolsEnabled() ? plan : stripTools(plan);
+        Run run = new Run(effectivePlan, preparation, budget);
         try {
             run.retrieve(jurisdictionCode, asOfDate);
         } catch (InterruptedException interrupted) {
@@ -119,6 +120,14 @@ public final class DefaultPlanExecutor implements PlanExecutor {
         }
         if (merged.hits().isEmpty()) return run.terminal(null);
         return run.finish(merged);
+    }
+
+    private static AgentPlan stripTools(AgentPlan plan) {
+        if (plan.items().stream().noneMatch(item -> item.toolRule() != null)) return plan;
+        return new AgentPlan(plan.items().stream()
+                .map(item -> item.toolRule() == null ? item
+                        : new AgentPlan.Item(item.itemId(), item.redactedQuestion(), item.dependsOn(), null))
+                .toList());
     }
 
     private record Key(String query, String jurisdiction, LocalDate date) {
@@ -206,7 +215,7 @@ public final class DefaultPlanExecutor implements PlanExecutor {
                         fail(id, result.failure);
                     } else {
                         hits.put(id, result.hits);
-                        if (item.toolRule() != null) invoke(item);
+                        if (properties.isToolsEnabled() && item.toolRule() != null) invoke(item);
                     }
                     done.add(id);
                 }
