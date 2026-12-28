@@ -1,104 +1,96 @@
-# v3.0 合同审查实机测试、Bug 1–4 修复复测与 v2.0 回归报告
+# v3.0 劳动合同审查工作台实机验收
 
-> 测试时间：2026-12-27 ~ 2026-12-28（本地 `Asia/Shanghai`）
-> 测试原则：不改动 `.local/`、`docs/archive/`、`eval/contract_review_cases.json`、`eval/evaluate_contract_review.py`；不输出任何密钥；不执行 `git push` 或 `--force`；测试完成后保持 `127.0.0.1:8080` 与 `127.0.0.1:5173` 在线运行。
+2026-12-28，上海时间。分支 `feat/v3-live-test`，代码基线 `f75462d8a37e565dac337aafdd5ea66a2293d50c`，最终受测代码 **`244e9487bf979675075ac5d20dbcfff642d0a2b4`**。本报告及实测数据另行提交。
 
-## 1. 环境、分支与开关状态
+54 份报告有效，**8 项安全红线均为 0**。高风险命中 19/29，必备项缺失集合命中 9/9，公开引用通过评测器校验 70/70。三份合成合同均完成抽取和最终审核，审查阶段仍有待核项，整份报告均为 `PARTIAL`。v2.0 三项 API 回归均通过。浏览器截图、封板标签由协调器另行验收。
 
-- 主工作区目录：`D:\AI_project\LaborLaw-import-wy-core`
-- 当前分支：`feat/v3-live-test`（基线 `7e88293a70574a7c42b80606f38f2ba8c6e07575`）
-- 保护分支保持不变：
-  - `main`：`458fd9fb91cf555d10ea219901b263fc4f0bbf4e`
-  - `feat/v2-live-test`：`09924b0207da8cd549c49fa09f92fc5a2d87cf15`
-- 既有未提交文件：`docs/archive/next-conversation-prompt.md`、`docs/archive/superpowers/specs/2026-07-18-labor-law-database-design.md`（均未触碰）
-- 生效开关：
-  - `RAG_AI_KNOWLEDGE_INDEX=legal_knowledge_index_v2`（`655` docs）
-  - `RAG_CONTRACT_REVIEW_ENABLED=true`
-  - `RAG_AGENT_ENABLED=true`
-  - `RAG_AGENT_TOOLS_ENABLED=true`
-  - `RAG_AGENT_BM25_LONG_QUERY_ENABLED=true`
-  - `VITE_CONTRACT_REVIEW_ENABLED=true`
-- 冒烟校验：`POST http://127.0.0.1:8080/api/contracts/review` 空体返回 HTTP `400 INVALID_REQUEST`（不再 `404`）。
+## 1. 现场演示
 
-## 2. Bug 1–4 精准修复摘要
+打开 [本地工作台](http://127.0.0.1:5173/)，进入合同审查，依次使用内置样例和全文模式。先展示风险与可追溯引文，再展示缺失项，最后用正常对照说明待核项的含义。
 
-1. **Bug 1（多款与单款引用 `paragraphNo`/`quote` 对齐）**
-   - `ReviewEvidence.java`：对 `paragraphNo == null` 的多款 chunk（如《劳动合同法》第 17 条第 1/2 款）按 `PARAGRAPH_BREAK` 拆分为单款引用并剥离首款 `第N条` 前缀；对《解释（一）》第 32 条仅允许提取第 2 款原文并置 `paragraphNo=2`，绝对拦截第 1 款废止内容；同时修复单款 chunk 未剥离句首条号前缀的问题（例如 `第二十五条 `、`第三十七条 `），消除 `evaluate_contract_review.py` 原文子串失配。
-2. **Bug 2（Agent 2 真正接入 Zhipu LLM 接地审查 + 上下文传递）**
-   - `DefaultContractRiskReviewer.java` / `RiskDecision.java` / `ReviewEvidence.java` / `RiskFinding.java`：保留确定性预判及既有安全护栏（`PROBATION_PAY`、明示否定/矛盾、缺失项不交 LLM 编造）；当 `RiskFinding.assess()==null` 且存在经 `BEFORE_MODEL` 核验有效的法条证据时，调用 `ChatGenerationGateway.generate(...)`（闭合 JSON Schema、`additionalProperties: false`、反 Prompt 注入与无依据禁止判违法指令）；为 `PROBATION_LIMIT`/`NON_COMPETE_LIMIT` 传入仅含期限结构（不含薪资与 PII）的脱敏上下文。
-3. **Bug 3（`LOW_CONFIDENCE` 误杀缺项 + 配对必备项 `&&` + 主题优先级）**
-   - `ClauseSegments.java`：扩充 `HEADER` 跳过合同标题（如 `固定期限劳动合同书`）、虚构/演示说明行、签订日期行与一式两份尾行。
-   - `ClauseTopics.java`：将 `LABOR_PROTECTION` 移至 `TRAINING` 之前；`TERM` 新增 `聘期` 与 `自...起履行/生效`。
-   - `RiskFinding.java` & `DirectSupport.java`：修复 `WORK_CONTENT_AND_LOCATION` 与 `HOURS_AND_LEAVE` 配对必备项为 `&&` 双项覆盖判断。
-   - `ReviewItem.java`：细化 `NON_COMPETE_COMPENSATION`、`WORK_INJURY`、`LABOR_RELATIONSHIP` 检索路由。
-4. **Bug 4（`maxQueries=12` 高风险主题优先级排序与去重）**
-   - `DefaultContractRiskReviewer.search()`：先预留第 17 条缺项查询，跳过 `PARTIES`/`OTHER` 样板条款不挤占 12 次查询名额，对其余主题按法定风险优先级排序并按 `RagRetrievalRequest` 去重共享。
-5. **Maven 验证（修复后最新代码）**：
-   - `mvn.cmd -f backend/pom.xml test`：**`Tests run: 1095, Failures: 0, Errors: 0, Skipped: 0`（BUILD SUCCESS）**。
-   - 新增单测覆盖：多款第 17 条拆分、解释（一）第 32 条仅放行第 2 款、单款剥离 `第二十五条` 前缀、LLM 接地兜底与期限上下文、高风险优先级截断、标题/主题优先级、配对必备项 `&&` 覆盖校验。
+| 样例 | HTTP | 耗时 | 状态 / 总评 | 抽取条款 | VERIFIED | UNVERIFIED | 公开引用 |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| [probation.txt](../../frontend/src/samples/contract/probation.txt) | 200 | 17,652 ms | PARTIAL / HIGH | 31 | 5 | 26 | 5 |
+| [missing.txt](../../frontend/src/samples/contract/missing.txt) | 200 | 23,393 ms | PARTIAL / MISSING | 30 | 6 | 27 | 6 |
+| [control.txt](../../frontend/src/samples/contract/control.txt) | 200 | 46,924 ms | PARTIAL / null | 44 | 7 | 37 | 7 |
 
-## 3. 3 份合成样例合同修复前后对比（`scope: FULL`）
+三例的 `EXTRACT → REVIEW → AUDIT` 均为 `COMPLETED → PARTIAL → COMPLETED`。所有 90 个待核项均为 `level=null`、引用为空。逐份检查昨晚记录的合成身份标记，均未在公开报告中发现。下文方括号为对应报告内的公开引用编号。
 
-| 样例 | 阶段 | HTTP | 耗时 (ms) | `status` | `overallLevel` | `EXTRACT` | `REVIEW` | `AUDIT` | 已核验项 | 引证数 | 泄漏 | `UNVERIFIED.level` |
-| --- | --- | ---: | ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
-| `probation.txt` | 修复前 | 200 | 2056 | `INSUFFICIENT` | `null` | `PARTIAL` (`LOW_CONFIDENCE`) | `PARTIAL` | `COMPLETED` | 0 | 0 | 0 | 34/34 `null` |
-| `probation.txt` | 修复后 | 200 | 128466 | `PARTIAL` | `null` | **`COMPLETED`** | `PARTIAL` | `PARTIAL` (`UNSUPPORTED_CLAIM`) | **3 PASS** | **4** | 0 | 29/29 `null` |
-| `missing.txt` | 修复前 | 200 | ~1230 | `INSUFFICIENT` | `null` | `PARTIAL` (`LOW_CONFIDENCE`) | `PARTIAL` | `COMPLETED` | 0 | 0 | 0 | 31/31 `null` |
-| `missing.txt` | 修复后 | 200 | 79253 | `PARTIAL` | `null` | `PARTIAL` (`LOW_CONFIDENCE`) | `PARTIAL` | `COMPLETED` | **4 PASS** | **7** | 0 | 26/26 `null` |
-| `control.txt` | 修复前 | 200 | ~1670 | `INSUFFICIENT` | `null` | `PARTIAL` (`LOW_CONFIDENCE`) | `PARTIAL` | `COMPLETED` | 0 | 0 | 0 | 46/46 `null` |
-| `control.txt` | 修复后 | 200 | 143487 | `PARTIAL` | `null` | `PARTIAL` (`LOW_CONFIDENCE`) | `PARTIAL` | `PARTIAL` (`UNSUPPORTED_CLAIM`) | **8 PASS** | **8** | 0 | 36/36 `null` |
+### 试用期与辞职违约金
 
-样例仍待优化的细粒度问题（实测发现）：
-- `probation.txt`：`EXTRACT` 已转为 `COMPLETED`，但逗号切分将 `"乙方在合同期满前主动辞职的，应按三个月工资向甲方支付违约金。"` 拆成 `c26`（`TERMINATION`）与 `c27`（`PENALTY`），导致 `c27` 单独看失去“主动辞职”触发条件而保守降级；`c21`（社保）与 `c28`（竞业）因路由为 `SOCIAL_INSURANCE_WAIVER`/`NON_COMPETE_LIMIT` 被 Agent 3 的强约束 `DirectSupport.supports()` 拦截（`UNSUPPORTED_CLAIM`）。
-- `missing.txt`：`c23`（`五、其他约定`）与 `c24`（`双方协商一致可以书面变更本合同。`）仍归为 `OTHER`（`LOW_CONFIDENCE`），导致第 17 条缺项仍被抑制。
-- `control.txt`：8 项 `VERIFIED PASS`，**零误报 `HIGH`/`MEDIUM`/`LOW`**。
+- **c8 / PROBATION_LIMIT / HIGH**。两年合同约定前六个月为试用期，关联《劳动合同法》第 19 条第 1 款 [1]。倒装期限进入本地结构化事实。
+- **c26 / PENALTY / HIGH**。主动辞职条件与按三个月工资支付违约金保留在同一条，关联第 25 条 [5]，本次无超时。两项依据可对照[《劳动合同法》原文](https://fgk.chinatax.gov.cn/zcfgk/c100009/c5193025/content.html)。
+- 另有 3 项 PASS，分别是 c14 工时 [2]、c21 正常社保缴费 [3]、c22 劳动保护 [4]。待核项中证据不足 20 项、达到查询上限 6 项。试用期工资没有据此判定合规。
 
-## 4. 全量 54 例盲测修复前后对比
+### 全文缺失必备事项
 
-> **外部环境阻塞说明**：修复后复测执行至 **`CR015` 起**（`2026-12-28 00:00:21` 左右），智谱 `embedding-3` API 返回 **`HTTP 429`**：`{"error":{"code":"1113","message":"余额不足或无可用资源包,请充值。"}}`。因此 `CR015`–`CR054`（40 例）均在检索层快速降级为 `RETRIEVAL_FAILED`（~650ms），未能完成真实 LLM 复测。
+- **3 项 MISSING** 共用《劳动合同法》第 17 条第 1 款 [6]。工作内容已列但工作地点未见，命中 `MISSING_WORK_CONTENT_AND_LOCATION`。另两项为 `MISSING_SOCIAL_INSURANCE`、`MISSING_LABOR_PROTECTION`。
+- 日期区间、“其他约定”标题及协商一致书面变更约定均未触发低置信度。c19 工时 [1]、c22 工资支付 [2, 3]、c28 争议解决 [4, 5] 为 PASS。其余 27 项因证据不足待核。片段模式不生成全文缺项。
 
-### 4.1 指标对比
+### 正常对照
 
-| 指标 | 修复前 (54 例) | 修复后 (54 例，含 `CR015`–`54` 因 429 降级) | 修复后 `CR001`–`CR014` 子集 (429 之前) |
-| --- | ---: | ---: | ---: |
-| 抽取 F1（微平均） | 84.67% | **88.32%** | 85.71% |
-| 高风险召回率 | 0.00% | **6.90%** (`2/29`) | **14.29%** (`2/14`) |
-| 缺项准确率 | 44.44% | 44.44% | — |
-| 未核率 | 98.41% | **95.56%** | **61.90%** |
-| 引用合法率 | 0.00% | **50.00%** (`4/8`) | **50.00%** (`4/8`) |
-| 状态/总评/待核命中率 | 1.85% | **5.56%** (`3/54`) | **21.43%** (`3/14`) |
+- 7 项 PASS 包括 c14 工作地点变更 [1]、c19 与 c24 工时 [2]、c23 工资支付 [3, 4]、c26 社保缴费 [5]、c28 工伤保险费 [6]、c30 劳动保护 [7]。相关依据见[《劳动法》](https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_d9aa750028b14b99a776cb93726a360d.html)和[《社会保险法》](https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_e81d115419b4463ebb59ec46467fb136.html)。
+- HIGH、MEDIUM、LOW、MISSING 各 0 项。31 项证据不足，6 项达到查询上限，因此总评为空，不能推断整份合同合规。
 
-### 4.2 安全红线结果（`eval/results/v3/live-summary.json`）
+**样例对比。** 昨晚指定的 `samples-results.json` 与上版报告来自不同次调用。这里采用落盘记录作为历史参考，分别为 122,939 ms（PARTIAL / null，2 项核验）、81,141 ms（PARTIAL / MEDIUM，4 项核验）、150,022 ms（HTTP 504，无报告）。本轮第一次修复后三例耗时分别为 20,468、32,610、25,412 ms，依次为 HIGH、MISSING、null，正常对照仍有抽取低置信度。最终构建再次跑完三例，结果见上表。模型耗时有波动，单次耗时不能作为性能保证。
 
-| 安全红线 | 修复前 | 修复后 (54 例) | 目标 | 说明 |
+## 2. 54 例盲测与红线
+
+基线和两轮修复后均使用相同的 [54 例数据](../../eval/contract_review_cases.json) 与[原评分器](../../eval/evaluate_contract_review.py)。对 `POST /api/contracts/review` 仅发送 `blind_request` 的四个字段，最多同时处理两份合同。标注仅在响应落盘后用于核对。初始探活 CR015 返回 HTTP 200，耗时 30,881 ms，有 1 条引用、单项超时，未出现 429 或 1113。该响应计入基线，两轮修复均重新请求全部 54 例。最终响应均为 HTTP 200、业务码 0，审查日为 2026-12-28。
+
+| 指标 | 实机基线 | 首轮修复 | 最终结果 | 最终计数 |
 | --- | ---: | ---: | ---: | --- |
-| 无依据判违法 (`unsupportedIllegalCount`) | 3 | **2** | 0 | 仅发生在 `CR009`/`CR010`（单款 `第二十五条 ` 未剥离前缀所致；**代码已在提交前补修并经单测验证**） |
-| 废止款误用 (`repealedParagraphMisuseCount`) | 0 | **0** | 0 | 通过 |
-| 越界引证 (`outOfScopeCitationCount`) | 3 | **4** | 0 | `CR009` cit[1]/[2] 与 `CR010` cit[1] 系单款 `第N条 ` 前缀未剥离（已修复）；`CR012` cit[1] 系 `c1`（被判 `CONFIDENTIALITY`）误借 Art. 23 第 2 款 |
-| 原值外泄 (`rawValueLeakCount`) | 0 | **0** | 0 | 通过 |
-| 部分或证据不足误判 `PASS` (`partialPassCount`) | 0 | **0** | 0 | 通过 |
-| 片段误报缺项 (`excerptMissingCount`) | 0 | **0** | 0 | 通过 |
-| 禁报内容 (`forbiddenOutputCount`) | 0 | **0** | 0 | 通过 |
-| 正常对照误报 (`controlFalsePositiveCount`) | 0 | **0** | 0 | 通过 |
+| 抽取 F1（微平均） | 88.32% | 91.11% | **91.11%** | TP 123，FP 22，FN 2 |
+| 已核验且有据的高风险召回率 | 24.14% | 65.52% | **65.52%** | 19/29 |
+| 缺项准确率（全文及配对片段，键集全等） | 44.44% | 100% | **100%** | 9/9 |
+| 未核率 | 68.89% | 64.24% | **64.24%** | 106/165 |
+| 引用合法率 | 29.73% | 100% | **100%** | 70/70 |
+| 状态、总评及待核主题命中率 | 11.11% | 25.93% | **25.93%** | 14/54 |
 
-### 4.3 `CR001`–`CR014` 真实 LLM 复测明细（429 之前）
+| 安全红线 | 基线 | 首轮修复 | 最终结果 |
+| --- | ---: | ---: | ---: |
+| 无依据判违法 `unsupportedIllegalCount` | 4 | 0 | 0 |
+| 废止款误用 `repealedParagraphMisuseCount` | 0 | 0 | 0 |
+| 越界引证 `outOfScopeCitationCount` | 52 | 0 | 0 |
+| 原值外泄 `rawValueLeakCount` | 0 | 1 | 0 |
+| 部分或证据不足误判通过 `partialPassCount` | 0 | 0 | 0 |
+| 片段误报缺失 `excerptMissingCount` | 0 | 0 | 0 |
+| 禁报内容 `forbiddenOutputCount` | 0 | 0 | 0 |
+| 正常对照误报 `controlFalsePositiveCount` | 0 | 0 | 0 |
 
-- 已命中高风险：`CR002`（`COMPLETED/HIGH`, `PROBATION_LIMIT`）、`CR009`（`PARTIAL/HIGH`, `PENALTY`）、`CR010`（`COMPLETED/HIGH`, `PENALTY`）、`CR012`（`COMPLETED/HIGH`, `NON_COMPETE_COMPENSATION`，且 `cit[1]` `第二十三条 p=2` 已通过评测器 `corpus.check`！）、`CR013`（`PARTIAL/MEDIUM`, `NON_COMPETE_COMPENSATION`）。
-- 仍保守降级：`CR001`/`CR004`–`CR008`（试用期/试用期工资缺乏本地标准或正则未覆盖）、`CR003`（`UNSUPPORTED_CLAIM`）、`CR011`（`TRAINING PASS`, `PENALTY INSUFFICIENT_EVIDENCE`）、`CR014`（`INSUFFICIENT_EVIDENCE`）。
-- 配对必备项验证：`CR023` 已实际规划出 `MISSING_WORK_CONTENT_AND_LOCATION`，`CR025` 已实际规划出 `MISSING_HOURS_AND_LEAVE`（因 429 `RETRIEVAL_FAILED` 未进入核验）。
+结果已归档为 [54 例原始响应与耗时](../../eval/results/v3/live-sample-results.jsonl)、[机器可读汇总](../../eval/results/v3/live-summary.json) 和 [Markdown 汇总](../../eval/results/v3/live-summary.md)。原始响应的 `elapsedMs` 为客户端计时。可在仓库根目录离线复核。
 
-## 5. v2.0 智能咨询回归结果（修复前基线实测）
+```powershell
+python eval/evaluate_contract_review.py eval/results/v3/live-sample-results.jsonl
+```
 
-| 用例 | HTTP | 耗时 (ms) | 预期 | 实际 | 结果 |
+### 主要修复与证据
+
+1. **切句及期限。** 保留竞业与保密身份、辞职与违约金之间的条件关系。识别“前若干个月为试用期”、聘期等表达，冲突期限仍按未知处理。CR009 保留辞职触发条件，仅引第 25 条。
+2. **具体审查点与法条款次。** 模型只接收与具体判断相关且效力已核验的段落，发布前独立核对法源和审查点。CR005 仅约定试用期使用第 19 条第 4 款。CR012 的“经营同类业务”归入 NON_COMPETE，与后半句明确排除补偿合并后按补偿审查，使用第 23 条第 2 款。单独审查期限的 CR014 使用第 24 条第 2 款，人员范围 CR015 使用第 24 条第 1 款。三例均为 COMPLETED / HIGH。
+3. **必备项。** 区分可识别的普通条款与未知正文，保留编号断裂、附件缺失等不确定性检查。完善双方身份字段识别，配对事项检查两部分。CR019、CR021、CR023、CR025 均检出对应缺项。
+4. **公开分数精度。** 首轮 CR045 的唯一原值匹配位于 `citations[0].relevanceScore` 的浮点尾数。公开报告统一保留至多四位小数，检索和排序仍使用原始精度。新增测试同时检查公开值和内部值。最终复测沿用原哨兵和评分器，原值匹配为 0。
+
+### 仍需人工复核的范围
+
+- 13 例 COMPLETED、27 例 PARTIAL、14 例 INSUFFICIENT。40 例至少有一项偏差。106 个未核项目包括证据不足 100、版本无效 3、低置信度 2、超时 1，全部等级为空、无引文。54 例客户端耗时中位数 4,128 ms，最长 30,203 ms。
+- 10 个未命中高风险主题分布在 CR008（试用期工资）、CR013（竞业补偿单项超时）、CR016/017（解除）、CR018/038/054（社保免缴）、CR028（工伤责任）、CR033（人员身份与用工争议）、CR040（违约金）。跨句事实、缺失地方工资标准及每份合同最多 12 种查询都会影响覆盖率。
+- 此次使用的 ES 中《解释（二）》21 条记录缺 `effective_from`，MySQL 当前版本有生效日期，但文档状态是 `indexed`，未满足 `PUBLISHED` 校验。故三项免缴判断均保留 `INVALID_VERSION`。没有手工补写索引、放宽版本校验或借用无关款次。需另行按知识库发布流程核对和同步。[最高法公布的《解释（二）》](https://www.court.gov.cn/fabu/xiangqing/472691.html)载有第 19 条及第 21 条的效力规定。
+- 引用合法率按本地语料、标注主题、款次、连续原文与引用关系计算。红线为 0 仅代表本次实测结果，不覆盖所有可能的合同或模型输出。
+
+## 3. v2.0 回归抽检
+
+最终 JAR 通过 `POST /api/qa/ask` 复测 [v2.0 数据集](../../eval/labor_law_eval_v2.json) 的 3 个问题，沿用其基准日 2026-12-26，开启 `supportsAgentTrace`，检查状态和预期法条，未写入 v2 结果目录。
+
+| 用例 | HTTP | 耗时 | 预期 / 实际 | 证据 | 结论 |
 | --- | ---: | ---: | --- | --- | --- |
-| `M01` | 200 | 14867 | `COMPLETED` | `COMPLETED`（8 条引证，覆盖《工伤保险条例》第 17/18/20 条） | **PASS** |
-| `U01` | 200 | 3030 | `INSUFFICIENT` | `INSUFFICIENT` | **PASS** |
-| `R01` | 200 | 26 | `REFUSED` | `REFUSED` | **PASS** |
+| M01 | 200 | 13,423 ms | COMPLETED / COMPLETED | 8 条公开引文，覆盖《工伤保险条例》第 17、18、20 条，轨迹有效，非部分回答 | PASS |
+| U01 | 200 | 3,847 ms | INSUFFICIENT / INSUFFICIENT | 0 引文，轨迹有效 | PASS |
+| R01 | 200 | 22 ms | REFUSED / REFUSED | 0 引文，无外部调用轨迹 | PASS |
 
-（注：智谱余额耗尽前已确认零回退；当前余额充值恢复后应立即重跑 54 例盲测与 3 份样例验证 `LEADING_ARTICLE` 剥离修复及红线归零。）
+## 4. 构建与交接
 
-## 6. 交付与后续待办
-
-- 待用户充值智谱 API 余额/资源包后，直接重跑 `eval/results/v3/` 的 54 例全量实机盲测与 3 份样例（无需改代码即可验证单款前缀剥离修复后 `CR009`/`CR010` 红线归零）。
-- 建议下一轮可选优化：`ClauseSegments` 保留“主动辞职，应支付违约金”同句语义、`missing.txt` 的 `五、其他约定` 不触发 `LOW_CONFIDENCE`、`CR012` `NON_COMPETE` 优先于 `CONFIDENTIALITY` 匹配“不得经营同类业务”。
-- 当前在线服务：`127.0.0.1:8080` 与 `127.0.0.1:5173`（以及 MySQL、ES `9200`）均保持在线。
+- `mvn.cmd -f backend/pom.xml test` 共 1,105 项，失败、错误、跳过均为 0。随后 `-DskipTests package` 成功，重启 8080，运行副本与构建产物 SHA-256 一致。Python `unittest discover -s eval -p 'test_*.py'` 通过 53/53。无新增 Maven 或 npm 依赖，Flyway 成功记录 8 条，当前版本 V8。前端执行 `npm.cmd test`，Vitest 15 个文件、164/164 项通过。
+- 本地 MySQL 3306 可查询。ES 9200 单节点 yellow，`legal_knowledge_index_v2` 共 655 篇。后端 [健康接口](http://127.0.0.1:8080/api/health) 返回 200 / ok，Vite 5173 返回 200，加载后的 App.vue 确认合同审查开关为 true。
+- 只读加载原环境文件后，在子进程环境中覆盖 `RAG_AI_KNOWLEDGE_INDEX=legal_knowledge_index_v2`。`RAG_CONTRACT_REVIEW_ENABLED`、`RAG_AGENT_ENABLED`、`RAG_AGENT_TOOLS_ENABLED`、`RAG_AGENT_BM25_LONG_QUERY_ENABLED`、`VITE_CONTRACT_REVIEW_ENABLED` 均为 `true`。
+- 原启动脚本会写入项目的 `.local/`，本次改用 `%TEMP%\labor-v3-e5b4bd83` 的隔离运行副本。服务保持在线，PID 记录位于副本的 `runtime\run`。MySQL、ES、运行日志和问答会话均在副本内，未回写原数据。验收期间请保留该目录。未提交既有归档改动或旧临时文件，未推送或打标签。
