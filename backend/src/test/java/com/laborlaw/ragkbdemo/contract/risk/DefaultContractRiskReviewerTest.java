@@ -5,6 +5,7 @@ import com.laborlaw.ragkbdemo.contract.api.ClauseExtractionResult;
 import com.laborlaw.ragkbdemo.contract.api.ContractClause;
 import com.laborlaw.ragkbdemo.contract.api.ContractClause.Category;
 import com.laborlaw.ragkbdemo.contract.api.ContractClause.MandatoryKey;
+import com.laborlaw.ragkbdemo.contract.api.ContractReviewCitation;
 import com.laborlaw.ragkbdemo.contract.api.ContractReviewErrorCode;
 import com.laborlaw.ragkbdemo.contract.api.ContractReviewIssue;
 import com.laborlaw.ragkbdemo.contract.api.ContractRiskReviewer;
@@ -591,6 +592,57 @@ class DefaultContractRiskReviewerTest {
         assertThat(result.issues().get(3).verificationStatus()).isEqualTo(VERIFIED);
         assertThat(result.issues().get(4).verificationStatus()).isEqualTo(VERIFIED);
         assertThat(seenPrompt).anyMatch(p -> p.contains("合同期限24个月") && !p.contains("88888"));
+    }
+
+    @Test
+    void onlyTrialAndRepeatTrialRequireTheirOwnParagraphsNotTheDurationLimit() {
+        var multi = hit(77, LAW, "第十九条", "第十九条",
+                "第十九条 " + LIMIT + "。 同一用人单位与同一劳动者只能约定一次试用期。"
+                        + " 以完成一定工作任务为期限的劳动合同或者劳动合同期限不满三个月的，不得约定试用期。"
+                        + " 劳动合同仅约定试用期的，试用期不成立，该期限为劳动合同期限。");
+        retrieval = (q, b) -> hits(multi);
+        facts = new LocalFacts(null, null, null, null, null, null);
+        var result = review(clause(1, PROBATION, "本合同仅约定试用期三十日。"),
+                clause(2, PROBATION, "原已履行两个月试用期，续订时再试用一月。"),
+                clause(3, PROBATION, "以完成翻译任务为期限，另设一个月试用期。"));
+        assertThat(result.citations()).extracting(ContractReviewCitation::paragraphNo).containsExactly(4, 2, 3);
+        retrieval = (q, b) -> hits(ARTICLE_19);
+        model = req -> { throw new AssertionError("unrelated paragraph"); };
+        pending(review(clause(1, PROBATION, "双方仅约定试用期。")).issues().get(0), INSUFFICIENT_EVIDENCE);
+    }
+
+    @Test
+    void separatesInsuranceDutyAndWaiverAndKeepsPayAndCompetitionEvidenceSpecific() {
+        var insurance = hit(31, "中华人民共和国社会保险法", "第六十条", "第六十条",
+                "用人单位应当自行申报、按时足额缴纳社会保险费。");
+        var wages = hit(32, LAW, "第三十条", "第三十条", "用人单位应当及时足额支付劳动报酬。");
+        var competition = hit(33, LAW, "第二十四条", "第二十四条",
+                "竞业限制的人员限于负有保密义务的人员。 竞业限制期限，不得超过二年。");
+        retrieval = (q, b) -> hits(WAIVER, insurance, wages, competition);
+        model = req -> {
+            assertThat(req.contextBlocks()).hasSize(1);
+            return confirm(req, "PASS");
+        };
+        var result = review(clause(1, SOCIAL_INSURANCE, "单位按时足额缴纳社保。"),
+                clause(2, REMUNERATION, "甲方每月足额支付工资。"),
+                clause(3, NON_COMPETE, "没有接触商业秘密也无保密义务，离职后仍须竞业限制。"),
+                clause(4, NON_COMPETE, "技术人员离职后一年内禁止经营同类业务。"));
+        assertThat(result.issues()).extracting(ContractReviewIssue::ruleId)
+                .containsExactly("SOCIAL_INSURANCE_PAYMENT", "PAY_TERMS", "NON_COMPETE_SCOPE", "NON_COMPETE_LIMIT");
+        assertThat(result.citations()).extracting(ContractReviewCitation::articleNo)
+                .containsExactly("第六十条", "第三十条", "第二十四条", "第二十四条");
+        assertThat(result.citations().get(2).paragraphNo()).isOne();
+        assertThat(result.citations().get(3).paragraphNo()).isEqualTo(2);
+    }
+
+    @Test
+    void noAnalogyFromInactiveRoleOrUnseenAppendixAndNoTrialSalaryInference() {
+        model = req -> { throw new AssertionError("missing factual basis"); };
+        var result = review(clause(1, DISPUTE_RESOLUTION, "已有退休金，争议一律按劳务关系处理。"),
+                clause(2, REMUNERATION, "奖金条件列在尚未提交的附录。"),
+                clause(3, PROBATION, "试用期月工资为[金额]。"));
+        assertThat(result.issues()).allSatisfy(i -> pending(i, INSUFFICIENT_EVIDENCE));
+        assertThat(result.issues().get(2).ruleId()).isEqualTo("PROBATION_PAY");
     }
 
     @Test

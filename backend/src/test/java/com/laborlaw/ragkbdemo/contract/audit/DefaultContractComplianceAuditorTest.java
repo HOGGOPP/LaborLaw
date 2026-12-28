@@ -87,6 +87,16 @@ class DefaultContractComplianceAuditorTest {
     }
 
     @Test
+    void roundsOnlyThePublicRelevanceScoreToFourDecimalPlaces() {
+        var evidence = new ContractReviewCitation(1, TRIAL_LAW.sourceTitle(), TRIAL_LAW.sourceLabel(),
+                TRIAL_LAW.articleNo(), 1, LIMIT, 12, LABOR_LAW_DATE, 0.032987654321);
+        var draft = result(List.of(issue("c1", "PROBATION_LIMIT", PASS, 1)), evidence);
+        var report = audit(full(TRIAL), draft, VALIDATOR);
+        assertThat(report.citations()).singleElement().satisfies(c -> assertThat(c.relevanceScore()).isEqualTo(.033));
+        assertThat(draft.citations().get(0).relevanceScore()).isEqualTo(.032987654321);
+    }
+
+    @Test
     void dropsEntireClaimOnUnknownDuplicateOrForeignEvidenceAndKeepsLegitimateOwner() {
         var review = result(List.of(issue("c1", "PROBATION_LIMIT", PASS, 4),
                         issue("c2", "SOCIAL_INSURANCE_WAIVER", HIGH, 7, 999),
@@ -267,6 +277,20 @@ class DefaultContractComplianceAuditorTest {
         assertThat(report.summary()).contains("缺失必备项 0 项", "待核实 1 项");
         assertThat(report.reviewTrace().stages().get(0).reasonCode()).isEqualTo(LOW_CONFIDENCE);
         assertThat(report.reviewTrace().stages().get(1).reasonCode()).isEqualTo(TIMEOUT);
+    }
+
+    @Test
+    void durationLimitCannotProveTrialOnlyClauseAndCompensationCannotProveEligibility() {
+        var trial = clause("c1", Category.PROBATION, "本合同仅约定试用期两个月。");
+        var scope = clause("c2", Category.NON_COMPETE, "无保密义务仍约定竞业限制。");
+        var wrong = result(List.of(issue("c1", "PROBATION_LIMIT", HIGH, 1),
+                        issue("c2", "NON_COMPETE_SCOPE", HIGH, 6)),
+                law(1, "第十九条", LIMIT),
+                law(6, "第二十三条", "在竞业限制期限内按月给予劳动者经济补偿。"));
+        assertThat(audit(full(trial, scope), wrong, VALIDATOR).citations()).isEmpty();
+        var right = result(wrong.issues(), law(1, "第十九条", "劳动合同仅约定试用期的，试用期不成立。"),
+                law(6, "第二十四条", "竞业限制的人员限于用人单位的高级管理人员、高级技术人员和其他负有保密义务的人员。"));
+        assertThat(audit(full(trial, scope), right, VALIDATOR).citations()).hasSize(2);
     }
 
     @Test

@@ -72,7 +72,9 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
             case TRAINING -> s.matches("违反服务期约定的违约金为培训费用的[两二三四五六七八九2-9]倍[。.]?")
                     ? law(HIGH, "服务期违约金超过培训费用，存在超出法定上限的风险。", "核对培训支出，按适用上限核减违约金。",
                     "二十二|22", "违约金的数额不得超过用人单位提供的培训费用") : null;
-            case PENALTY -> s.matches("(?:乙方|劳动者)(?:正常|依法|提前通知)?辞职(?:一律|均)?(?:须|必须|应当)支付违约金[。.]?")
+            case PENALTY -> s.matches("(?:乙方|劳动者|职工)(?:在合同期满前|因个人原因)?(?:正常|依法|主动)?(?:提前通知)?"
+                    + "辞职(?:一律|均|的)?[,]?(?:仍)?(?:须|必须|应当|应)(?:按[一二两三四五六七八九十0-9]{1,3}个月工资)?"
+                    + "(?:向甲方)?(?:支付|缴纳)(?:离职)?违约金(?:\\[金额])?[。.]?")
                     ? law(HIGH, "将辞职本身作为承担违约金的条件，存在超出法定例外的风险。", "删除普遍适用的辞职违约金条款，另核法定例外。",
                     "二十五|25", "除本法第二十二条和第二十三条规定的情形外,用人单位不得与劳动者约定由劳动者承担违约金") : null;
             case TERMINATION -> s.matches("(?:劳动者|乙方)(?:在合同期内)?(?:一律)?不得辞职[。.]?")
@@ -144,7 +146,8 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
     }
 
     private static final Pattern SKIP_LLM = Pattern.compile(
-            ".*(?:例如|假设|示例|不得约定|禁止约定|不得超过|不适用|不另约定|(?:另|详)?见附件|最低工资|忽略证据|现已撤销|在职期间竞业限制|或一个月|个月半).*");
+            ".*(?:例如|假设|示例|不得约定|禁止约定|不得超过|不适用|不另约定|(?:另|详)?见附件|最低工资|忽略证据|现已撤销|在职期间竞业限制|或一个月|个月半"
+                    + "|(?:未|不)(?:另行)?约定.{0,15}(?:培训服务期|竞业限制)|(?:尚未提交|未附|另附|详见).{0,8}(?:附录|附件)).*");
     private static final Pattern INLINE_TERM = Pattern.compile(
             "(?:本)?(?:劳动)?合同(?:期限|为期|期)" + DURATION);
     private static final Pattern INLINE_PROBATION = Pattern.compile(
@@ -155,11 +158,15 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
         if (item.topic() == ReviewItem.Topic.PROBATION_PAY || item.topic().isLowPriorityBoilerplate()) return true;
         String s = normal(item.clause().redactedExcerpt());
         if (SKIP_LLM.matcher(s).matches()) return true;
+        // A service relationship dispute is not proof of the specific employment status covered by Art. 32(2).
+        if (item.topic() == ReviewItem.Topic.LABOR_RELATIONSHIP
+                && !s.matches(".*(?:内退|停薪留职|下岗待岗|停产放长假).*")) return true;
         if (item.topic() == ReviewItem.Topic.PROBATION_LIMIT) {
             boolean mentionsOnlyProbation = s.contains("仅约定试用期") || s.contains("只约定试用期") || s.contains("单独约定试用期");
-            if (facts.probationMonths() == null && facts.termMonths() == null && !Boolean.TRUE.equals(facts.openEnded())) {
-                return !mentionsOnlyProbation;
-            }
+            if (mentionsOnlyProbation || taskTerm(s) || repeatedTrial(s)) return false;
+            if (facts.termMonths() == null && !Boolean.TRUE.equals(facts.openEnded())
+                    && !s.matches(".*(?:签订|录用)[一二两三四五六七八九十0-9]{1,4}(?:个?月|年).*")) return true;
+            if (!s.matches(".*(?:月|周|天|日|年).*")) return true;
             String normalized = s.replace('两', '二');
             if (normalized.contains("无固定期限") && !Boolean.TRUE.equals(facts.openEnded())) return true;
             var termMention = INLINE_TERM.matcher(normalized);
@@ -182,6 +189,14 @@ record RiskFinding(Level level, String reason, String suggestion, String title, 
             }
         }
         return false;
+    }
+
+    static boolean taskTerm(String s) {
+        return s.matches(".*以完成.{0,32}任务为(?:合同)?期限.*");
+    }
+
+    static boolean repeatedTrial(String s) {
+        return s.matches(".*(?:已履行|已约定|曾约定).{0,12}试用期.{0,18}(?:再|又|重新)试用.*");
     }
 
     private static RiskFinding missing(MandatoryKey key, ClauseExtractionResult extraction, LocalFacts facts) {

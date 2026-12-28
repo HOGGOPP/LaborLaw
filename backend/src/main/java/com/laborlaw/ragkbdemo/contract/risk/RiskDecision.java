@@ -51,7 +51,9 @@ record RiskDecision(String level, List<Integer> citationNos) {
     static ChatGenerationRequest request(ReviewItem item, RiskFinding finding, List<ContractReviewCitation> evidence,
                                          LocalDate date) {
         String question = "审查日 " + date + "\n候选等级 " + finding.level() + "\n待核对判断 " + finding.reason()
-                + (item.clause() == null ? "" : "\n脱敏条款 " + item.clause().redactedExcerpt());
+                + (item.clause() == null
+                ? "\n全文提取已完成并逐项复核，未发现上述事项或其必要组成部分。仅核验所引条文是否要求该事项，不判断合同效力。"
+                : "\n脱敏条款 " + item.clause().redactedExcerpt());
         List<String> blocks = evidence.stream().map(c -> "[" + c.citationNo() + "] " + c.sourceTitle()
                 + c.articleNo() + (c.paragraphNo() == null ? "" : "第" + c.paragraphNo() + "款") + "\n" + c.quote()).toList();
         return new ChatGenerationRequest(SYSTEM, question, blocks, SCHEMA, UUID.randomUUID().toString());

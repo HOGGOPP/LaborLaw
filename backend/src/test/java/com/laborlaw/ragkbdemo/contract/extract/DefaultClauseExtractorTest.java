@@ -298,6 +298,50 @@ class DefaultClauseExtractorTest {
     }
 
     @Test
+    void preservesConditionsOfResignationPenaltiesAndCompetitiveRestrictions() {
+        var result = full("乙方在合同期限内提前辞职的，应按两个月工资向单位支付违约金。"
+                + "接触商业秘密的人员离职后不得自行经营同类业务，限制期间不给予竞业补偿。"
+                + "未接触商业秘密的普通职员无保密义务，离职后仍须遵守竞业限制。乙方须保守商业秘密。"
+                + "依法办理离职手续，工资按月支付。");
+        assertThat(result.clauses()).extracting(ContractClause::category)
+                .containsExactly(PENALTY, NON_COMPETE, NON_COMPETE, CONFIDENTIALITY, TERMINATION, REMUNERATION);
+        assertThat(result.clauses().get(0).redactedExcerpt()).contains("辞职的，应按");
+        assertThat(result.clauses().get(1).redactedExcerpt()).contains("经营同类业务，限制期间");
+    }
+
+    @Test
+    void datedTermAndOrdinaryAmendmentDoNotHideMissingMandatoryTerms() {
+        var result = full("一、合同期限\n自2026年4月1日起至2027年3月31日止。\n"
+                + "二、其他约定\n双方协商一致可书面变更劳动合同。");
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.clauses()).allMatch(c -> c.extractionConfidence() >= .8);
+        assertThat(result.clauses()).noneMatch(c -> c.mandatoryKey() == MandatoryKey.OTHER_REQUIRED);
+        assertThat(result.missingCandidates()).contains(MandatoryKey.SOCIAL_INSURANCE, MandatoryKey.LABOR_PROTECTION)
+                .doesNotContain(MandatoryKey.TERM);
+        assertThat(full("一、合同期限\n起止时间不详。\n二、其他约定\n双方另议。").warnings())
+                .contains(LOW_CONFIDENCE);
+    }
+
+    @Test
+    void ordinaryRecitalsAndWrittenChangesDoNotInheritATerminationHeading() {
+        var result = full("甲乙双方在平等自愿、协商一致的基础上订立本合同。\n"
+                + "第一条 合同变更、解除和终止\n双方协商一致可以书面变更合同。");
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.clauses()).extracting(ContractClause::category).containsExactly(PARTIES, TERMINATION, OTHER);
+        assertThat(result.clauses()).allMatch(c -> c.extractionConfidence() >= .8);
+        assertThat(full("第一条 合同解除\n其余条款略。").warnings()).contains(LOW_CONFIDENCE);
+    }
+
+    @Test
+    void understandsNarrativePartyNamesAndAddressesButStillChecksOtherFields() {
+        var result = full("甲方为青林工坊，住所青山路一号，负责人测试员。乙方张某，住海风路六号，证件号为DEMO。");
+        assertThat(result.warnings()).isEmpty();
+        assertThat(result.missingCandidates()).doesNotContain(MandatoryKey.EMPLOYER, MandatoryKey.EMPLOYEE);
+        assertThat(full("甲方为星辰公司，住所青山路一号。乙方张某，住海风路六号。").missingCandidates())
+                .contains(MandatoryKey.EMPLOYER, MandatoryKey.EMPLOYEE);
+    }
+
+    @Test
     void neverStartsWorkWithLessThanOneMillisecondRemaining() {
         var input = input("其他约定另议。", Scope.FULL);
         var assisted = new DefaultClauseExtractor((data, shared) -> { throw new AssertionError(); });

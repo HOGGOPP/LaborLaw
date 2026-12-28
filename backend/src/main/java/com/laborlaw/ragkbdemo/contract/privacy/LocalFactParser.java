@@ -17,10 +17,12 @@ final class LocalFactParser {
     private static final String COUNT = "(?:\\d{1,3}|[" + HAN + "]{1,6})";
     private static final String LINK = "[ :：]*+(?:(?:约定为|为期|为|是|共计|共|计) *+)?";
     private static final Pattern DURATION = Pattern.compile(
-            "(合同(?:期(?:限)?|有效期|(?= *为期))|固定期限|试用期(?:限)?|竞业(?:限制|禁止)(?:期限|期)?)"
+            "(合同(?:期(?:限)?|有效期|履行期|(?= *为期))|固定期限|聘用?期(?:恰满)?|试用期(?:限)?|竞业(?:限制|禁止)(?:期限|期)?)"
                     + LINK + "(?:(半|" + COUNT + ") *年(?: *+(?:[又零] *+)?(" + COUNT + ") *个?月|半)?+"
                     + "|(" + COUNT + ") *个?月)(?! *[\\d日天至到~～-])");
     private static final Pattern UNLIMITED = Pattern.compile("无固定期限|不定期劳动合同");
+    private static final Pattern FIXED_TERM = Pattern.compile("为期(" + COUNT + ")(年|个?月)的?固定期限(?:劳动)?合同");
+    private static final Pattern INITIAL_TRIAL = Pattern.compile("(?:前|头)(" + COUNT + ")个?月(?:作为|为|是|按)试用期");
     private static final String DATE = "(\\d{4})[年./-](\\d{1,2})[月./-](\\d{1,2})日?";
     private static final Pattern DATE_RANGE = Pattern.compile(
             "合同(?:期限|有效期|期)?[ ：:]*+(?:自|从|为)? *" + DATE + " *+(?:起 *+)?[至到~～] *" + DATE + "(?!\\d)");
@@ -46,6 +48,16 @@ final class LocalFactParser {
                     : "半".equals(years) || durations.group().endsWith("年半") ? 6 : 0;
             Set<Integer> values = label.startsWith("试用") ? probation : label.startsWith("竞业") ? nonCompete : term;
             values.add(yearCount < 0 || months < 0 ? null : yearCount * 12 + months);
+        }
+        Matcher fixed = FIXED_TERM.matcher(text);
+        while (fixed.find()) {
+            int count = number(fixed.group(1));
+            term.add(count < 0 ? null : count * ("年".equals(fixed.group(2)) ? 12 : 1));
+        }
+        Matcher trialPeriod = INITIAL_TRIAL.matcher(text);
+        while (trialPeriod.find()) {
+            int count = number(trialPeriod.group(1));
+            probation.add(count < 0 ? null : count);
         }
         Matcher range = DATE_RANGE.matcher(text);
         while (range.find()) term.add(wholeMonths(range));

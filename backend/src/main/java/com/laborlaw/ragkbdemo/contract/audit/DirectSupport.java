@@ -101,7 +101,7 @@ enum DirectSupport {
         };
     }
 
-    boolean supports(String rule, ContractReviewCitation citation) {
+    boolean supports(String rule, ContractReviewCitation citation, String text) {
         rule = rule.toUpperCase(Locale.ROOT);
         String quote = citation.quote();
         // Article 35 addresses changing contract terms generally. Its text need not name a particular term.
@@ -110,7 +110,11 @@ enum DirectSupport {
         }
         if (!anchor.matcher(quote).find() || !OPERATIVE.matcher(quote).find()) return false;
         if (this == PROBATION && (rule.contains("LIMIT") || rule.contains("DURATION"))) {
-            return contractLaw(citation, 19) && (quote.contains("不得超过") || quote.contains("不得约定试用期"));
+            if (!contractLaw(citation, 19)) return false;
+            if (text.matches(".*(?:只|仅|单独)约定试用期.*")) return quote.contains("试用期不成立");
+            if (text.matches(".*(?:已履行|已约定|曾约定).{0,12}试用期.{0,18}(?:再|又|重新)试用.*"))
+                return quote.contains("只能约定一次试用期");
+            return quote.contains("不得超过") || quote.contains("不得约定试用期");
         }
         if (this == PROBATION_PAY) return contractLaw(citation, 20) && quote.contains("不得低于");
         if (this == INSURANCE && rule.contains("WAIVER")) {
@@ -118,8 +122,29 @@ enum DirectSupport {
                     && LegalProvisions.article(citation.articleNo()) == 19
                     && quote.contains("无需缴纳社会保险费") && quote.contains("无效");
         }
+        if (this == INSURANCE && rule.contains("PAYMENT")) {
+            return "中华人民共和国社会保险法".equals(LegalProvisions.title(citation.sourceTitle()))
+                    && LegalProvisions.article(citation.articleNo()) == 60 && quote.contains("按时足额缴纳社会保险费");
+        }
+        if (this == NON_COMPETE && rule.contains("SCOPE")) {
+            return contractLaw(citation, 24) && quote.contains("竞业限制的人员限于");
+        }
+        if (this == NON_COMPETE && rule.contains("COMPENSATION")) {
+            return contractLaw(citation, 23) && quote.contains("按月给予劳动者经济补偿");
+        }
         if (this == NON_COMPETE && (rule.contains("LIMIT") || rule.contains("DURATION"))) {
             return contractLaw(citation, 24) && (quote.contains("不得超过") || quote.contains("不超过"));
+        }
+        if (this == PENALTY) {
+            return text.contains("服务期") || text.contains("培训费")
+                    ? contractLaw(citation, 22) && quote.contains("违约金的数额不得超过")
+                    : contractLaw(citation, 25) && quote.contains("不得与劳动者约定由劳动者承担违约金");
+        }
+        if (this == PAY && rule.equals("PAY_TERMS")) {
+            return contractLaw(citation, 18) && quote.contains("重新协商")
+                    || contractLaw(citation, 30) && quote.contains("及时足额支付劳动报酬")
+                    || "中华人民共和国劳动法".equals(LegalProvisions.title(citation.sourceTitle()))
+                    && LegalProvisions.article(citation.articleNo()) == 50 && quote.contains("货币形式按月支付");
         }
         return true;
     }

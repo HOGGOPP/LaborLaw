@@ -26,6 +26,11 @@ final class ClauseSegments {
     private static final Pattern NUMBER_ONLY = Pattern.compile(" *(?:第 *" + NUM + " *[条章节款]|"
             + NUM + "[、.．]|[（(]" + NUM + "[）)]|#{1,6}) *");
     private static final Pattern SEPARATOR = Pattern.compile("[，,]");
+    private static final String DATE = "\\d{4}年\\d{1,2}月\\d{1,2}日";
+    private static final Pattern TERM_RANGE = Pattern.compile("(?:自|从)?" + DATE + "起?[至到]" + DATE + "止?[。；;]?");
+    private static final Pattern ROUTINE_OTHER = Pattern.compile(
+            "(?:第" + NUM + "条|" + NUM + "[、.．]) *其他(?:约定|事项)"
+                    + "|(?:甲乙)?双方协商一致(?:可以|可)?(?:以书面形式|书面)变更(?:本)?(?:劳动)?合同[。；;]?");
     private static final Pattern HEADER = Pattern.compile(
             "(?:#{1,6} *)?(?:(?:固定期限|无固定期限|标准|通用|全日制|非全日制)?(?:劳动)?合同(?:书|范本)?"
                     + "|(?:虚构|示例|演示|样本|模拟).{0,10}(?:合同|文本|信息|仅供参考)"
@@ -112,7 +117,12 @@ final class ClauseSegments {
             MandatoryKey nextParty = topic == PARTIES ? ClauseTopics.key(topic, phrase) : null;
             boolean otherParty = party != null && nextParty != null && party != nextParty;
             if (otherParty || (current != null && current != OTHER && topic != OTHER && current != topic
-                    && !(current == TERM && topic == PROBATION))) {
+                    && !(current == TERM && topic == PROBATION)
+                    && !(current == TERMINATION && topic == PENALTY && phrase.contains("违约金"))
+                    && !(current == TRAINING && topic == PENALTY && phrase.contains("违约金"))
+                    && !(current == CONFIDENTIALITY && topic == NON_COMPETE)
+                    && !(current == SOCIAL_INSURANCE && topic == REMUNERATION && phrase.contains("扣除"))
+                    && !(current == NON_COMPETE && topic == REMUNERATION && phrase.contains("补偿")))) {
                 add(text, paragraph, start, part);
                 start = part;
                 party = null;
@@ -129,14 +139,16 @@ final class ClauseSegments {
         if (start == end) return;
         String span = text.substring(start, end);
         Category category = ClauseTopics.classify(span);
-        boolean inherits = category == OTHER && heading != null;
+        if (category == OTHER && heading == TERM && TERM_RANGE.matcher(span).matches()) category = TERM;
+        boolean knownOther = category == OTHER && (ClauseTopics.mentions(OTHER, span) || ROUTINE_OTHER.matcher(span).matches());
+        boolean inherits = category == OTHER && !knownOther && heading != null;
         if (inherits) category = heading;
-        if (inherits || TITLE_ONLY.matcher(span).matches() || (category == OTHER && !ClauseTopics.mentions(OTHER, span))) {
+        if (inherits || TITLE_ONLY.matcher(span).matches() || (category == OTHER && !knownOther)) {
             uncertain = true;
         }
         heading = HEADING.matcher(span).matches() && category != OTHER ? category : null;
         clauses.add(new ContractClause("c" + (clauses.size() + 1), ClauseTopics.title(category), category,
-                paragraph, start, end, span, category == OTHER ? 0.3 : inherits ? 0.65 : 0.98,
+                paragraph, start, end, span, category == OTHER && !knownOther ? 0.3 : inherits ? 0.65 : 0.98,
                 ClauseTopics.key(category, span)));
     }
 

@@ -11,6 +11,8 @@ import com.laborlaw.ragkbdemo.contract.api.LegalValidityChecker;
 import com.laborlaw.ragkbdemo.contract.api.LegalValidityChecker.Verdict;
 import com.laborlaw.ragkbdemo.contract.api.ReviewTrace.ReasonCode;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -108,7 +110,8 @@ final class AuditEvidence {
                 return INVALID_VERSION;
             }
             boolean supports = missing != null ? DirectSupport.supportsMissing(missing, citation)
-                    : topic != null && topic.supports(issue.ruleId(), citation);
+                    : topic != null && topic.supports(issue.ruleId(), citation,
+                            extraction.clauses().get((no - 1) / slotsPerItem).redactedExcerpt());
             if (!supports) return UNSUPPORTED_CLAIM;
         }
         return null;
@@ -135,8 +138,11 @@ final class AuditEvidence {
                     String label = title + article + (c.paragraphNo() == null ? "" : "第" + c.paragraphNo() + "款");
                     // Use the trusted PK for lookups and dedup only. Version identifiers are local to this report.
                     long version = publicVersions.computeIfAbsent(key.version(), id -> publicVersions.size() + 1L);
+                    // Match the four-decimal display precision. Do not expose long digit strings from
+                    // floating-point rank fusion in a redacted report. Ranking still uses the original score.
+                    double score = BigDecimal.valueOf(c.relevanceScore()).setScale(4, RoundingMode.HALF_UP).doubleValue();
                     published.add(new ContractReviewCitation(next, title, label, article, c.paragraphNo(),
-                            c.quote(), version, c.effectiveDate(), c.relevanceScore()));
+                            c.quote(), version, c.effectiveDate(), score));
                     return next;
                 }));
             }

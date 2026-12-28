@@ -120,6 +120,18 @@ class DefaultContractPrivacyGuardTest {
     }
 
     @Test
+    void recognizesReversedDurationsOnlyWhenTheyDescribeContractOrProbation() {
+        var facts = redact("双方订立为期两年的固定期限劳动合同。其中前六个月为试用期。").localFacts();
+        assertThat(facts.termMonths()).isEqualTo(24);
+        assertThat(facts.probationMonths()).isEqualTo(6);
+        var alternative = redact("聘期十个月，到岗起头两个月作为试用期。").localFacts();
+        assertThat(alternative.termMonths()).isEqualTo(10);
+        assertThat(alternative.probationMonths()).isEqualTo(2);
+        assertThat(redact("为期三年的服务期。").localFacts().termMonths()).isNull();
+        assertThat(redact("试用期一个月，前三个月为试用期。").localFacts().probationMonths()).isNull();
+    }
+
+    @Test
     void usesOnlyExactWholeMonthsForExplicitInclusiveContractDates() {
         assertThat(redact("合同期限自２０２４年１月１日起至２０２６年１２月３１日止。").localFacts().termMonths())
                 .isEqualTo(36);

@@ -12,12 +12,12 @@ import static com.laborlaw.ragkbdemo.contract.extract.ClauseTopics.mentions;
 
 /** Article 17 presence checks are independent of a clause's single primary category. */
 final class MandatoryTerms {
-    private static final Pattern UNIT = Pattern.compile("单位名称|公司名称|企业名称|\\[单位]|(?:甲方|用人单位|雇主)[：:]");
+    private static final Pattern UNIT = Pattern.compile("单位名称|公司名称|企业名称|\\[单位]|(?:甲方|用人单位|雇主)(?:[：:]|为[^，。；\\n]{2,40}[，,]住所)");
     private static final Pattern UNIT_ADDRESS = Pattern.compile("住所|注册地|单位地址|公司地址|办公地址|甲方[^。；\\n]{0,80}地址");
     private static final Pattern REPRESENTATIVE = Pattern.compile("法定代表人|法人代表|主要负责人|负责人");
     private static final Pattern PERSON = Pattern.compile(
             "(?<!\\[)姓名|(?:乙方|劳动者|雇员)(?:[（(][^()（）\\n]{1,16}[)）])?(?:[：:]|\\[姓名])");
-    private static final Pattern HOME = Pattern.compile("住址|居住地|户籍地|家庭地址|现住|家住|乙方[^。；\\n]{0,80}地址");
+    private static final Pattern HOME = Pattern.compile("住址|居住地|户籍地|家庭地址|现住|家住|乙方[^。；\\n]{0,80}(?:地址|[，,]住[^，。；\\n]{2,40}[，,])");
     private static final Pattern DOCUMENT = Pattern.compile("身份证|证件|护照|\\[REDACTED_IDENTITY]");
     private static final Pattern CONTRACT_TERM = Pattern.compile(
             "合同期|合同有效期|固定期限|合同自|用工期限|完成一定工作任务|(?:^|[。；\\n])期限为");
